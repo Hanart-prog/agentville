@@ -787,10 +787,27 @@ return "missing"`]);
 }
 
 const HIRE_CMDS = { claude: 'claude', codex: 'codex', aider: 'aider', gemini: 'gemini' };
+function bundledClaude() {
+  let best = null;
+  for (const app of ['.vscode', '.cursor', '.windsurf', '.vscode-insiders']) {
+    const dir = path.join(HOME, app, 'extensions');
+    let names = [];
+    try { names = fs.readdirSync(dir).filter((n) => n.startsWith('anthropic.claude-code-')); } catch { continue; }
+    for (const n of names) {
+      const bin = path.join(dir, n, 'resources', 'native-binary', 'claude');
+      try { const st = fs.statSync(bin); if (st.isFile() && (!best || st.mtimeMs > best.t)) best = { bin, t: st.mtimeMs }; } catch { }
+    }
+  }
+  return best && best.bin;
+}
+
 async function hire({ dir, kind }) {
   if (process.platform !== 'darwin') return { ok: false, message: 'Hiring opens a Terminal window and is only implemented on macOS.' };
-  const cmd = HIRE_CMDS[kind];
+  let cmd = HIRE_CMDS[kind];
   if (!cmd) return { ok: false, message: 'Unknown agent type.' };
+  // no `claude` on PATH? the VS Code / Cursor extension ships the same CLI
+  const bundled = kind === 'claude' ? bundledClaude() : null;
+  if (bundled) cmd = `if command -v claude >/dev/null 2>&1; then claude; else ${shQuote(bundled)}; fi`;
   let full = String(dir || '').trim().replace(/^~(?=$|\/)/, HOME);
   if (!full || !path.isAbsolute(full)) return { ok: false, message: 'Give an absolute folder path (or start with ~/).' };
   try { if (!fs.statSync(full).isDirectory()) throw 0; } catch { return { ok: false, message: 'That folder does not exist.' }; }
