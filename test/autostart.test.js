@@ -29,7 +29,8 @@ test('start at login installs and uninstalls', { skip: !enabled && 'set AGENTVIL
     const vbs = path.join(home, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'agentville.vbs');
     assert.ok(fs.existsSync(vbs));
     let ok = false;
-    for (let i = 0; i < 30 && !ok; i++) { await sleep(1000); try { ok = (await fetch(`http://127.0.0.1:${port}/api/config`)).ok; } catch { } }
+    const cookie = () => `agentville_${port}=${fs.readFileSync(path.join(home, '.agent-office', 'token'), 'utf8').trim()}`;
+    for (let i = 0; i < 30 && !ok; i++) { await sleep(1000); try { ok = (await fetch(`http://127.0.0.1:${port}/api/config`, { headers: { Cookie: cookie() } })).ok; } catch { } }
     assert.ok(ok, 'the launcher started the server in the background');
   }
 
