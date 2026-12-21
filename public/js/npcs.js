@@ -41,6 +41,9 @@ const VISITORS = [
     lines: { any: ['No running in the codebase! 🏖️', 'Sunscreen check, {name}. Also, did you write tests?', 'Waves are 4ft, PRs are 400 lines. Both dangerous.'] } },
   { id: 'alien', theme: 'space', name: 'Zorp', look: { skin: '#7ddc6f', hair: '#7ddc6f', style: 'bald', shirt: '#6a4cff', pants: '#2b2f38', acc: 'antenna' },
     lines: { any: ['Take me to your tech lead.', 'On my planet, we deploy on Fridays. We are a very brave species.', 'Fascinating. You type to a machine… and another machine types back.'] } },
+  { id: 'vc', theme: 'valley', name: 'Blake (VC)', look: { skin: '#f6d7c3', hair: '#e3c27a', style: 'short', shirt: '#2d3a4a', pants: '#c2b59b', acc: 'none', kind: 'pm' }, prop: 'coffee',
+    lines: { any: ['Love the vibe. Have you considered pivoting to agents?', 'What’s your moat, {name}? Besides the pool table.', 'We’re leading the seed. Valuation is 10× whatever {repo} is worth.', 'Just got back from a 4-hour “walk and talk” on Sand Hill Road.'], working: ['{name}, what if “{doing}”… but as a platform?'], review: ['Is {pr} a Series A feature or a Series B feature?'], idle: ['Resting? In this economy? Hustle, {name}.'] },
+    replies: ['We’re pre-revenue but post-vibes.', 'Our moat is the snack bar 🍫', 'Can we circle back after my standup?'] },
   { id: 'bobby', theme: 'london', name: 'Constable Pike', look: { skin: '#f6d7c3', hair: '#4a2f1d', style: 'short', shirt: '#1b2438', pants: '#1b2438', acc: 'bobby' }, prop: 'umbrella',
     lines: { any: ['Evening, {name}. Bit of a drizzle in {repo} today.', 'Elementary — the bug is in the cache.', 'Mind the gap… between your tests and your coverage.'] } },
 ];
