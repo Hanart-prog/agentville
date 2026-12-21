@@ -717,14 +717,16 @@ async function attach(agent) {
   if (tty && host === 'Terminal') {
     const r = await run('osascript', ['-e', `tell application "Terminal"
   repeat with w in windows
-    repeat with t in tabs of w
-      if tty of t is ${asString(tty)} then
-        set selected tab of w to t
-        set index of w to 1
-        activate
-        return "ok"
-      end if
-    end repeat
+    try
+      repeat with t in tabs of w
+        if tty of t is ${asString(tty)} then
+          set selected tab of w to t
+          set index of w to 1
+          activate
+          return "ok"
+        end if
+      end repeat
+    end try
   end repeat
 end tell
 return "missing"`]);
@@ -734,17 +736,19 @@ return "missing"`]);
   if (tty && /iTerm/.test(host)) {
     const r = await run('osascript', ['-e', `tell application "iTerm2"
   repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
-        if tty of s is ${asString(tty)} then
-          select w
-          select t
-          select s
-          activate
-          return "ok"
-        end if
+    try
+      repeat with t in tabs of w
+        repeat with s in sessions of t
+          if tty of s is ${asString(tty)} then
+            select w
+            select t
+            select s
+            activate
+            return "ok"
+          end if
+        end repeat
       end repeat
-    end repeat
+    end try
   end repeat
 end tell
 return "missing"`]);
