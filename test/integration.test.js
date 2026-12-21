@@ -47,11 +47,12 @@ test('a running agent shows up with its folder and task', { timeout: 90000 }, as
   server.stdout.on('data', (d) => (log += d)); server.stderr.on('data', (d) => (log += d));
   t.after(() => server.kill());
 
-  let found = null, state = null;
+  let found = null, state = null, cookie = '';
   for (let i = 0; i < 40 && !found; i++) {
     await sleep(1000);
     try {
-      state = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
+      cookie = `agentville_${port}=${fs.readFileSync(path.join(home, '.agent-office', 'token'), 'utf8').trim()}`;
+      state = await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Cookie: cookie } })).json();
       found = state.agents.find((a) => a.pid === agent.pid);
     } catch { }
   }
@@ -61,9 +62,8 @@ test('a running agent shows up with its folder and task', { timeout: 90000 }, as
   assert.match(found.task || '', /dark mode/);
   assert.ok(found.name, 'gets a name');
 
-  // the page is served with the token, and actions need it
-  const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-  assert.ok(!html.includes('__OFFICE_TOKEN__'));
-  const denied = await fetch(`http://127.0.0.1:${port}/api/prefs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  // without the login cookie there's nothing to see; with it, POSTs still need the header
+  assert.strictEqual((await fetch(`http://127.0.0.1:${port}/api/state`, { headers: {} })).status, 401);
+  const denied = await fetch(`http://127.0.0.1:${port}/api/prefs`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: '{}' });
   assert.strictEqual(denied.status, 403);
 });

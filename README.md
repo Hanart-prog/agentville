@@ -35,7 +35,9 @@ cd agentville
 node server.js
 ```
 
-Open **http://127.0.0.1:4800** (it opens automatically).
+Your browser opens and logs in automatically. Agentville is private to you: if you
+open **http://127.0.0.1:4800** in a new browser, run `agentville` (or the npx
+command) once to log it in. After that, the address and bookmarks just work.
 
 Want it always on? Install the `agentville` command and let it start at login:
 
@@ -167,9 +169,10 @@ node server.js [--port 4800] [--demo] [--no-actions]
 
 ## Security
 
-Agentville only listens on `127.0.0.1`, needs a secret token for every action,
-refuses other sites (including framing and DNS rebinding), and reads `git` in
-untrusted repos safely. See [SECURITY.md](SECURITY.md), which also explains how
+Agentville is private to your user account: it only listens on `127.0.0.1`,
+needs a login cookie for everything, keeps its files readable only by you,
+blanks secrets out of what it stores, refuses other websites and other users'
+processes, and reads `git` in untrusted repos without running anything. See [SECURITY.md](SECURITY.md), which also explains how
 to report a vulnerability privately.
 
 ## License

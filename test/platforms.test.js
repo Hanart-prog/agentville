@@ -9,14 +9,16 @@ const S = require('../server.js');
 
 test('Linux ps output: pts ttys, "?" for none, args with spaces', () => {
   const out = [
-    '    1       0 ?        3-01:02:03 00:00:09  0.0 /sbin/init splash',
-    ' 2210    2190 ?           05:12 00:00:31  1.2 /usr/libexec/gnome-terminal-server',
-    ' 2230    2210 pts/0       05:10 00:00:00  0.0 bash',
-    ' 2301    2230 pts/0       04:55 00:01:12 14.5 node /home/me/.npm-global/bin/claude --model opus',
+    '    0     1       0 ?        3-01:02:03 00:00:09  0.0 /sbin/init splash',
+    ' 1000  2210    2190 ?           05:12 00:00:31  1.2 /usr/libexec/gnome-terminal-server',
+    ' 1000  2230    2210 pts/0       05:10 00:00:00  0.0 bash',
+    ' 1000  2301    2230 pts/0       04:55 00:01:12 14.5 node /home/me/.npm-global/bin/claude --model opus',
   ].join('\n');
   const procs = S.parsePs(out);
   const c = procs.get(2301);
   assert.strictEqual(c.tty, 'pts/0');
+  assert.strictEqual(c.uid, 1000);
+  assert.strictEqual(procs.get(1).uid, 0);
   assert.strictEqual(c.age, 295);
   assert.strictEqual(c.cpu, 72);
   assert.strictEqual(procs.get(1).tty, null);

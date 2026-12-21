@@ -30,11 +30,12 @@ test('an agent in tmux is found and Attach targets its session', { skip: !enable
   });
   t.after(() => server.kill());
 
+  const cookie = () => `agentville_${port}=${fs.readFileSync(path.join(home, '.agent-office', 'token'), 'utf8').trim()}`;
   let agent = null;
   for (let i = 0; i < 40 && !agent; i++) {
     await sleep(1000);
     try {
-      const st = await (await fetch(`http://127.0.0.1:${port}/api/state`)).json();
+      const st = await (await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { Cookie: cookie() } })).json();
       agent = st.agents.find((a) => a.cwd === project);
     } catch { }
   }
@@ -44,11 +45,9 @@ test('an agent in tmux is found and Attach targets its session', { skip: !enable
 
   // Attach: opens a terminal running `tmux attach` on that session. CI has no
   // terminal app, so the reply names the session to attach to instead.
-  const html = await (await fetch(`http://127.0.0.1:${port}/`)).text();
-  const token = html.match(/OFFICE_TOKEN = '([^']+)'/)[1];
   const res = await (await fetch(`http://127.0.0.1:${port}/api/attach`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Office-Token': token, Origin: `http://127.0.0.1:${port}` },
+    headers: { 'Content-Type': 'application/json', 'X-Agentville': '1', Cookie: cookie(), Origin: `http://127.0.0.1:${port}` },
     body: JSON.stringify({ id: agent.id }),
   })).json();
   assert.match(res.message, new RegExp(session), JSON.stringify(res));
