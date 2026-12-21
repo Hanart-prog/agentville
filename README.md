@@ -10,6 +10,12 @@ Click anyone to see what they're working on, what they're doing right now, which
 branch they're on and whether they're blocked on you, then hit **Attach** to jump
 straight into their terminal.
 
+![Agentville office with an agent's inspector open](docs/office.png)
+
+| Tokyo Night, with a visitor dropping by | Rearranging the office in the Swiss Alps |
+|---|---|
+| ![Tokyo Night theme](docs/tokyo.png) | ![Edit mode](docs/edit.png) |
+
 ## Quick start
 
 ```bash
