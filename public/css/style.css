@@ -200,3 +200,9 @@ body.editing #feed { display: none; }
 .keys kbd { justify-self: start; font-size: 12px; padding: 3px 8px; }
 .chip.exact { background: rgba(255,210,63,.16); color: #ffd23f; margin-left: 4px; }
 .tip { margin: 0 12px 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255,210,63,.08); border: 1px solid rgba(255,210,63,.25); font-size: 12px; line-height: 1.6; }
+.ck { white-space: nowrap; margin-right: 6px; }
+.ck.bad { color: #ff8a95; }
+.review { padding: 8px 10px; border-radius: 9px; background: rgba(255,255,255,.04); margin-bottom: 6px; font-size: 13px; }
+.review.changes_requested { border-left: 3px solid #ff9f43; }
+.review.approved { border-left: 3px solid #4cd964; }
+.review p { margin-top: 4px !important; color: #cfd4e0; font-size: 12.5px !important; }

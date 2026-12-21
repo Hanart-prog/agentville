@@ -40,6 +40,14 @@ let shownId = null, expanded = false;
 
 function row(k, v, cls = '') { return v === null || v === undefined || v === '' ? '' : `<div class="kv"><span>${k}</span><b class="${cls}">${v}</b></div>`; }
 
+function checksHTML(c) {
+  const parts = [];
+  if (c.passed) parts.push(`<span class="ck ok">✅ ${c.passed} passed</span>`);
+  if (c.failed) parts.push(`<span class="ck bad">❌ ${c.failed} failed</span>`);
+  if (c.pending) parts.push(`<span class="ck wait">⏳ ${c.pending} running</span>`);
+  return parts.join(' ') + (c.failing && c.failing.length ? `<div class="muted small">failing: ${esc(c.failing.slice(0, 3).join(', '))}</div>` : '');
+}
+
 export function renderInspector(a) {
   if (!a) { panel.classList.add('hidden'); shownId = null; return; }
   if (shownId !== a.id) expanded = false;
@@ -75,7 +83,9 @@ export function renderInspector(a) {
       ${g.ahead ? row('Ahead', `${g.ahead} commit${g.ahead > 1 ? 's' : ''} vs ${esc(g.base)}`) : ''}
       ${g.lastCommit ? row('Last commit', `${esc(g.lastCommit.subject)} <span class="muted">· ${esc(g.lastCommit.when)}</span>`) : ''}
       ${pr ? row('Pull request', `<a href="${esc(pr.url)}" target="_blank" rel="noopener">#${pr.number}</a> ${esc(pr.title)} <span class="chip">${esc((pr.isDraft ? 'draft' : pr.state || '').toLowerCase())}</span>${pr.reviewDecision ? ` <span class="chip">${esc(pr.reviewDecision.toLowerCase().replace(/_/g, ' '))}</span>` : ''}`) : ''}
+      ${pr && pr.checks ? row('Checks', checksHTML(pr.checks)) : ''}
     </section>
+    ${pr && pr.reviews && pr.reviews.length ? `<section><h4>Review comments</h4>${pr.reviews.map((r) => `<div class="review ${esc((r.state || '').toLowerCase())}"><b>${esc(r.author || 'reviewer')}</b> <span class="chip">${esc((r.state || '').toLowerCase().replace(/_/g, ' '))}</span>${r.body ? `<p>${esc(r.body)}</p>` : ''}</div>`).join('')}</section>` : ''}
     <section class="grid small">
       ${row('Folder', esc(a.cwd), 'mono')}
       ${row('Runs in', esc(a.host) + (a.tty ? ` · ${esc(a.tty)}` : ''))}

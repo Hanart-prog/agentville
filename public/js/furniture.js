@@ -334,7 +334,8 @@ const DECOR = {
   },
   prscreen(ctx, p, env) {
     if (!(p.face === 'S' || p.face === 'E')) return;
-    const pts = faceQuad(ctx, p.x, p.y, p.z, p.w, p.h, p.d, p.face, 0.08, '#0d1b2a');
+    const alarm = env.ciFailing && Math.sin(env.t * 5) > 0;
+    const pts = faceQuad(ctx, p.x, p.y, p.z, p.w, p.h, p.d, p.face, 0.08, alarm ? '#4a1018' : '#0d1b2a');
     const [a, b, , d] = pts;
     const at = (u, v) => [a[0] + (b[0] - a[0]) * u + (d[0] - a[0]) * v, a[1] + (b[1] - a[1]) * u + (d[1] - a[1]) * v];
     const prs = env.prs || [];
@@ -343,11 +344,11 @@ const DECOR = {
       const pr = prs[i];
       const v = 0.18 + i * 0.2;
       const [x0, y0] = at(0.06, v), [x1, y1] = at(pr ? 0.25 + (pr.len || 0.5) * 0.6 : 0.3, v);
-      ctx.strokeStyle = pr ? (pr.state === 'CHANGES_REQUESTED' ? '#ff6b6b' : pr.state === 'APPROVED' ? '#4cd964' : '#ffcf5a') : 'rgba(255,255,255,0.15)';
+      ctx.strokeStyle = pr ? pr.color : 'rgba(255,255,255,0.15)';
       ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
     }
     const [lx, ly] = at(0.88, 0.2);
-    ellipse(ctx, lx, ly, 3, 3, Math.sin(env.t * 3) > 0 ? '#4cd964' : '#1d6b33');
+    ellipse(ctx, lx, ly, 3, 3, env.ciFailing ? (alarm ? '#ff4d5e' : '#5a1520') : Math.sin(env.t * 3) > 0 ? '#4cd964' : '#1d6b33');
   },
   scanner(ctx, p, env) {
     const k = (env.t * 0.8) % 1;

@@ -200,13 +200,34 @@ function prFacts(cwd, branch) {
     (async () => {
       if (ghAvailable === null) ghAvailable = (await run('gh', ['--version'])).ok;
       if (ghAvailable) {
-        const r = await run('gh', ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft,reviewDecision,mergedAt'], { cwd, timeout: 10000 });
-        entry.v = r.ok ? JSON.parse(r.out) : null;
+        const r = await run('gh', ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft,reviewDecision,mergedAt,statusCheckRollup,reviews'], { cwd, timeout: 10000 });
+        entry.v = r.ok ? summarizePR(JSON.parse(r.out)) : null;
       }
       entry.at = Date.now(); entry.loading = false;
     })().catch(() => { entry.loading = false; entry.at = Date.now(); });
   }
   return prCache.get(key).v;
+}
+
+// CI checks and the latest reviews, boiled down for the office.
+const OK_STATES = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
+const BAD_STATES = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
+function summarizePR(p) {
+  const roll = Array.isArray(p.statusCheckRollup) ? p.statusCheckRollup : [];
+  let checks = null;
+  if (roll.length) {
+    checks = { passed: 0, failed: 0, pending: 0, failing: [] };
+    for (const c of roll) {
+      const st = String(c.conclusion || c.state || c.status || '').toUpperCase();
+      if (OK_STATES.has(st)) checks.passed++;
+      else if (BAD_STATES.has(st)) { checks.failed++; checks.failing.push(c.name || c.context || 'check'); }
+      else checks.pending++;
+    }
+    checks.state = checks.failed ? 'failing' : checks.pending ? 'pending' : 'passing';
+  }
+  const reviews = (Array.isArray(p.reviews) ? p.reviews : []).filter((r) => r.body || r.state !== 'COMMENTED').slice(-3)
+    .map((r) => ({ author: r.author && r.author.login, state: r.state, body: clip(r.body, 180), at: r.submittedAt }));
+  return { number: p.number, title: p.title, url: p.url, state: p.state, isDraft: p.isDraft, reviewDecision: p.reviewDecision, mergedAt: p.mergedAt, checks, reviews };
 }
 
 // ---------------------------------------------------------------- transcripts
@@ -645,7 +666,12 @@ function demoState() {
     const num = 400 + i * 7 + phase * 3;
     const merged = status === 'idle' && prev === 'review';
     const prNum = merged ? num - 3 : num;
-    const pr = status === 'review' || merged ? { number: prNum, title: task, url: 'https://github.com/example/' + repo + '/pull/' + prNum, state: merged ? 'MERGED' : 'OPEN', isDraft: false, reviewDecision: merged ? 'APPROVED' : i % 2 ? 'REVIEW_REQUIRED' : 'CHANGES_REQUESTED', mergedAt: merged ? new Date(STARTED + (phase * (38 + i * 5) - i * 23) * 1000).toISOString() : null } : null;
+    const pr = status === 'review' || merged ? { number: prNum, title: task, url: 'https://github.com/example/' + repo + '/pull/' + prNum, state: merged ? 'MERGED' : 'OPEN', isDraft: false, reviewDecision: merged ? 'APPROVED' : i % 2 ? 'REVIEW_REQUIRED' : 'CHANGES_REQUESTED', mergedAt: merged ? new Date(STARTED + (phase * (38 + i * 5) - i * 23) * 1000).toISOString() : null,
+      checks: merged ? { passed: 6, failed: 0, pending: 0, failing: [], state: 'passing' } : [
+        { passed: 4, failed: 1, pending: 0, failing: ['test (node 20)'], state: 'failing' },
+        { passed: 3, failed: 0, pending: 2, failing: [], state: 'pending' },
+        { passed: 6, failed: 0, pending: 0, failing: [], state: 'passing' }][i % 3],
+      reviews: i % 2 ? [] : [{ author: 'octo-reviewer', state: 'CHANGES_REQUESTED', body: 'Nice work! Can we add a test for the empty-cart case before merging?' }] } : null;
     return {
       id: 'demo-' + i, key, pid: 40000 + i * 13, kind, kindLabel: KIND_LABEL[kind], name: prefs.names[key] || name, look: prefs.looks[key] || null,
       cwd: `~/code/${repo}`, tty: 'ttys00' + i, host: i % 3 ? 'Terminal' : 'iTerm2', uptime: 600 + t + i * 400, cpu: status === 'working' ? 12 + (i * 7) % 30 : 0,
@@ -910,7 +936,7 @@ else if (require.main === module) {
   });
 }
 
-module.exports = { editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)

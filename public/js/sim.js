@@ -154,7 +154,17 @@ function sync(state) {
       continue;
     }
     const prev = a.data.status;
+    const prevCi = a.data.pr && a.data.pr.checks && a.data.pr.checks.state;
     a.data = ag;
+    const ci = ag.pr && ag.pr.state === 'OPEN' && ag.pr.checks && ag.pr.checks.state;
+    if (ci === 'failing' && prevCi && prevCi !== 'failing') {
+      a.say(`❌ CI failed: ${ag.pr.checks.failing[0] || 'checks'}`, 5000, 'alert');
+      sim.log('❌', `CI failed on ${ag.name}'s PR #${ag.pr.number}${ag.pr.checks.failing[0] ? ' (' + ag.pr.checks.failing[0] + ')' : ''}`);
+      sim.emit('ci-failed', ag);
+    } else if (ci === 'passing' && prevCi && prevCi !== 'passing') {
+      a.say('✅ All checks green!', 4000);
+      sim.log('✅', `Checks passed on ${ag.name}'s PR #${ag.pr.number}`);
+    }
     a.look = lookFor(ag.key || ag.name, ag.look);
     if (prev !== ag.status) {
       a.say(pick(SAYINGS[ag.status]), 4500);
@@ -226,7 +236,12 @@ function update(dt, env) {
     const a = occupied.get(f.id + ':' + slot);
     return !!(a && a.kind === 'agent' && a.data.status === 'working');
   };
-  env.prs = sim.agents.filter((g) => g.status === 'review').map((g) => ({ state: g.pr && g.pr.reviewDecision, len: ((g.name.length * 7) % 10) / 10 }));
+  env.prs = sim.agents.filter((g) => g.status === 'review').map((g) => {
+    const ck = g.pr && g.pr.checks, rd = g.pr && g.pr.reviewDecision;
+    const color = ck && ck.state === 'failing' ? '#ff4d5e' : ck && ck.state === 'pending' ? '#ffcf5a' : rd === 'APPROVED' || (ck && ck.state === 'passing') ? '#4cd964' : rd === 'CHANGES_REQUESTED' ? '#ff9f43' : '#ffcf5a';
+    return { color, len: ((g.name.length * 7) % 10) / 10 };
+  });
+  env.ciFailing = sim.agents.some((g) => g.pr && g.pr.state === 'OPEN' && g.pr.checks && g.pr.checks.state === 'failing');
   for (const a of occupied.values()) if (a.spot) env.busyItems.add(a.spot.fid);
 
   const z = app.cam.zoom;

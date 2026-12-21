@@ -103,3 +103,16 @@ test('hook verdicts: permission prompt blocks, tool use works, stop is done', ()
   assert.strictEqual(v({ event: 'Stop', at }).done, true);
   assert.match(v({ event: 'PreToolUse', tool: 'AskUserQuestion', at }).blocked, /question/);
 });
+
+test('summarizePR counts checks and keeps recent reviews', () => {
+  const p = S.summarizePR({ number: 7, state: 'OPEN', statusCheckRollup: [
+    { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion: 'SUCCESS' },
+    { __typename: 'CheckRun', name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' },
+    { __typename: 'CheckRun', name: 'build', status: 'IN_PROGRESS', conclusion: '' },
+    { __typename: 'StatusContext', context: 'vercel', state: 'SUCCESS' },
+  ], reviews: [{ author: { login: 'amy' }, state: 'CHANGES_REQUESTED', body: 'needs tests' }] });
+  assert.deepStrictEqual([p.checks.passed, p.checks.failed, p.checks.pending], [2, 1, 1]);
+  assert.strictEqual(p.checks.state, 'failing');
+  assert.deepStrictEqual(p.checks.failing, ['test']);
+  assert.strictEqual(p.reviews[0].author, 'amy');
+});

@@ -115,7 +115,7 @@ function walk(a, x, y) {
 }
 
 let visiting = null;
-async function visit(v) {
+async function visit(v, forced) {
   const a = new Actor('npc-' + v.id + '-' + Date.now(), { kind: 'npc', name: v.name, render: v.render || 'person', look: v.look, speed: v.speed || 2.3 });
   a.drawOpts = { prop: v.prop };
   sim.actors.set(a.id, a);
@@ -126,7 +126,7 @@ async function visit(v) {
     const used = new Set();
     for (let i = 0; i < stops; i++) {
       const present = [...sim.actors.values()].filter((x) => x.kind === 'agent' && !x.leaving && x.arrived && !used.has(x.id));
-      const target = present.length ? pick(present) : null;
+      const target = forced && i === 0 ? sim.actors.get(forced.id) || null : present.length ? pick(present) : null;
       if (!target) {
         const t = app.office.nav.randomTileIn(pick(['lounge', 'rec', 'bar']));
         await walk(a, t.x, t.y);
@@ -139,7 +139,7 @@ async function visit(v) {
       if (spot) await walk(a, spot.x, spot.y);
       if (target.leaving) continue;
       faceToward(a, target);
-      a.say(lineFor(v, target.data), 5200, 'npc');
+      a.say(forced && i === 0 && forced.line ? forced.line : lineFor(v, target.data), 5200, 'npc');
       await wait(2600);
       const replies = v.replies && Math.random() < 0.6 ? v.replies : REPLIES[target.data.status] || REPLIES.idle;
       if (!target.leaving) target.say(pick(replies), 4200);
@@ -191,7 +191,15 @@ function roomba() {
 
 export const npcs = { visitNow: () => { if (!visiting) visit(nextVisitor()); }, VISITORS };
 
+const CI_LINES = ['Your build is red, {name}. {check} failed. Step away from the merge button.', 'Security! Nobody merges with a failing {check}.', '{name}, {check} is down. I’m going to need you to fix that.'];
+
 export function init() {
+  sim.on('ci-failed', (ag) => {
+    if (!enabled() || visiting) return;
+    const guard = VISITORS.find((v) => v.id === 'guard');
+    const check = (ag.pr.checks.failing[0] || 'CI');
+    visit(guard, { id: ag.id, line: pick(CI_LINES).replace('{name}', ag.name).replace('{check}', check) });
+  });
   roomba();
   const schedule = () => setTimeout(async () => {
     if (enabled() && !visiting && !document.hidden) visit(nextVisitor());
