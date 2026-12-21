@@ -16,11 +16,14 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 if (flag('--help') || flag('-h')) {
-  console.log(`agent-office [--port 4800] [--demo] [--no-actions]
+  console.log(`agentville [--port 4800] [--demo] [--no-actions]
 
   --demo        show a synthetic crew instead of your real agents
   --no-actions  read-only: disable attach, hire and saving the layout
   --protocol         print the optional STATUS block agents can write
+  --no-open          don't open the browser
+  --install-autostart  run in the background and start at login (macOS)
+  --uninstall-autostart
   --install-hooks    add Claude Code hooks for exact "needs you" detection
   --uninstall-hooks  remove them again`);
   process.exit(0);
@@ -810,12 +813,61 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-if (require.main === module && flag('--install-hooks')) { installHooks(); process.exit(0); }
-if (require.main === module && flag('--uninstall-hooks')) { uninstallHooks(); process.exit(0); }
-if (require.main === module) {
+// ---------------------------------------------------------------- run at login (macOS launchd)
+const PLIST = path.join(HOME, 'Library', 'LaunchAgents', 'com.agentville.office.plist');
+async function installAutostart() {
+  if (process.platform !== 'darwin') { console.log('  auto-start is only set up for macOS'); return; }
+  const xml = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const args = [process.execPath, path.join(__dirname, 'server.js'), '--no-open', '--port', String(PORT)];
+  const pathEnv = [...new Set([path.dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(':');
+  const plist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.agentville.office</string>
+  <key>ProgramArguments</key><array>${args.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(pathEnv)}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>${xml(path.join(STATE_DIR, 'server.log'))}</string>
+  <key>StandardErrorPath</key><string>${xml(path.join(STATE_DIR, 'server.log'))}</string>
+</dict></plist>
+`;
+  fs.mkdirSync(path.dirname(PLIST), { recursive: true });
+  await run('launchctl', ['bootout', `gui/${process.getuid()}`, PLIST]);
+  fs.writeFileSync(PLIST, plist);
+  const r = await run('launchctl', ['bootstrap', `gui/${process.getuid()}`, PLIST]);
+  console.log(r.ok ? `  ✓ Agentville now starts at login and is running → http://127.0.0.1:${PORT}` : `  launchctl said: ${r.err.trim()}`);
+}
+async function uninstallAutostart() {
+  await run('launchctl', ['bootout', `gui/${process.getuid()}`, PLIST]);
+  try { fs.unlinkSync(PLIST); console.log('  ✓ auto-start removed and the background server stopped'); } catch { console.log('  auto-start was not installed'); }
+}
+
+function openBrowser() {
+  if (flag('--no-open') || !process.stdout.isTTY) return;
+  const url = `http://127.0.0.1:${PORT}`;
+  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
+  execFile(cmd, [url], () => {});
+}
+
+if (require.main === module && flag('--install-autostart')) installAutostart().then(() => process.exit(0));
+else if (require.main === module && flag('--uninstall-autostart')) uninstallAutostart().then(() => process.exit(0));
+else if (require.main === module && flag('--install-hooks')) { installHooks(); process.exit(0); }
+else if (require.main === module && flag('--uninstall-hooks')) { uninstallHooks(); process.exit(0); }
+else if (require.main === module) {
+  server.on('error', async (e) => {
+    if (e.code !== 'EADDRINUSE') throw e;
+    // Already running? Then just open it.
+    try {
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/config`);
+      if (r.ok && 'layout' in (await r.json())) { console.log(`\n  🏢  Agentville is already running → http://127.0.0.1:${PORT}\n`); openBrowser(); process.exit(0); }
+    } catch { }
+    console.error(`\n  Port ${PORT} is taken by something else. Try: agentville --port 4801\n`); process.exit(1);
+  });
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`\n  🏢  Agentville is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
     if (!ACTIONS) console.log('  read-only mode: attach, hire and layout saving are off\n');
+    openBrowser();
   });
 }
 

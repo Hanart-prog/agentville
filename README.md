@@ -25,7 +25,17 @@ node server.js          # your real agents
 node server.js --demo   # a synthetic crew, to look around
 ```
 
-Open **http://127.0.0.1:4800**. Node 18+ is all you need: no install, no build
+Open **http://127.0.0.1:4800** (it opens automatically).
+
+Want it always on? Install the `agentville` command and let it start at login:
+
+```bash
+npm link                            # adds the `agentville` command
+agentville --install-autostart      # runs in the background, starts at login (macOS)
+agentville                          # opens the office (or starts it)
+agentville --uninstall-autostart    # undo
+```
+ Node 18+ is all you need: no install, no build
 step, no dependencies, no telemetry. The server only listens on `127.0.0.1`.
 
 ## How it finds your agents
