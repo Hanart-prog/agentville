@@ -14,7 +14,7 @@ export const app = {
   cam: { x: 0, y: 0, zoom: 1 },
   t: 0,
   w: 0, h: 0, dpr: 1,
-  hooks: { frame: [], click: [], key: [], hover: [], post: [] },
+  hooks: { frame: [], click: [], key: [], hover: [], post: [], bg: [], world: [] },
 };
 
 // ---------------------------------------------------------------- camera
@@ -93,6 +93,7 @@ function frame(now) {
   const { office } = app;
   ctx.setTransform(app.dpr, 0, 0, app.dpr, 0, 0);
   office.drawBackground(ctx, app.w, app.h, app.t);
+  for (const fn of app.hooks.bg) fn(ctx, app.w, app.h);
 
   const env = { t: app.t, extra: [], overlays: [], screenOn: () => false, busyItems: new Set() };
   for (const fn of app.hooks.frame) fn(dt, env);
@@ -100,6 +101,7 @@ function frame(now) {
   ctx.setTransform(app.dpr * app.cam.zoom, 0, 0, app.dpr * app.cam.zoom,
     app.dpr * (app.w / 2 - app.cam.x * app.cam.zoom), app.dpr * (app.h / 2 - app.cam.y * app.cam.zoom));
   office.draw(ctx, env, env.extra);
+  for (const fn of app.hooks.world) fn(ctx, env);
   for (const fn of env.overlays) fn(ctx);
 
   ctx.setTransform(app.dpr, 0, 0, app.dpr, 0, 0);
@@ -114,7 +116,7 @@ export async function api(path, body) {
   return r.json();
 }
 
-const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js'];
+const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js', './daynight.js'];
 
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }
