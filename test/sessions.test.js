@@ -64,8 +64,9 @@ test('hire can fall back to the Claude CLI inside the editor extension', () => {
   assert.strictEqual(S.bundledClaude(), null);
   const bin = path.join(HOME, '.vscode', 'extensions', 'anthropic.claude-code-9.9.9-darwin-arm64', 'resources', 'native-binary');
   fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, 'claude'), '');
-  assert.strictEqual(S.bundledClaude(), path.join(bin, 'claude'));
+  const exe = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  fs.writeFileSync(path.join(bin, exe), '');
+  assert.strictEqual(S.bundledClaude(), path.join(bin, exe));
 });
 
 test.after(() => fs.rmSync(HOME, { recursive: true, force: true }));
