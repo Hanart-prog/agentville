@@ -582,6 +582,7 @@ async function buildState() {
       pr: pr || null,
       statusFile: sb ? sb.file : null,
       exact: !!verdict,
+      dormant,
       transcript: a.transcriptFile ? path.basename(a.transcriptFile) : null,
     };
   }));

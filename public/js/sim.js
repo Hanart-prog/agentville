@@ -119,6 +119,10 @@ export function retargetAll() { for (const a of sim.actors.values()) if (a.kind 
 let firstSync = true;
 function sync(state) {
   sim.mode = state.mode;
+  // editor extensions with no session are hidden unless asked for
+  const showDormant = localStorage.getItem('showDormant') === '1';
+  sim.dormantCount = state.agents.filter((a) => a.dormant).length;
+  state.agents = state.agents.filter((a) => showDormant || !a.dormant);
   sim.agents = state.agents;
   const seen = new Set();
   for (const ag of state.agents) {

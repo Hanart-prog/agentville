@@ -65,12 +65,15 @@ function renderRoster() {
     ${app.config && app.config.hooks === false && sim.agents.some((a) => a.kind === 'claude') ? `<div class="tip">⚡ For exact “needs you” alerts from Claude Code, run<br><code>node server.js --install-hooks</code></div>` : ''}
     <div class="drawer-foot">
       <label class="toggle"><input type="checkbox" class="demo" ${sim.demo ? 'checked' : ''} ${app.config && app.config.demo ? 'disabled' : ''}> Show demo crew</label>
+      ${sim.dormantCount ? `<label class="toggle"><input type="checkbox" class="dormant" ${localStorage.getItem('showDormant') === '1' ? 'checked' : ''}> Show ${sim.dormantCount} idle editor extension${sim.dormantCount > 1 ? 's' : ''} with no session</label>` : ''}
       <label class="toggle"><input type="checkbox" class="npcs" ${localStorage.getItem('npcs') !== '0' ? 'checked' : ''}> Visitors drop by (press V to summon one)</label>
       <label class="toggle"><input type="checkbox" class="notify" ${localStorage.getItem('notify') === '1' ? 'checked' : ''}> Notify me when someone is blocked</label>
     </div>`;
   drawer.querySelector('.close').onclick = () => toggleRoster(false);
   drawer.querySelectorAll('li[data-id]').forEach((li) => (li.onclick = () => sim.select(li.dataset.id)));
   drawer.querySelector('.demo').onchange = (e) => { setDemo(e.target.checked); toast(e.target.checked ? 'Say hi to the demo crew 👋' : 'Back to your real agents'); };
+  const dorm = drawer.querySelector('.dormant');
+  if (dorm) dorm.onchange = (e) => { localStorage.setItem('showDormant', e.target.checked ? '1' : '0'); };
   drawer.querySelector('.npcs').onchange = (e) => localStorage.setItem('npcs', e.target.checked ? '1' : '0');
   drawer.querySelector('.notify').onchange = async (e) => {
     if (e.target.checked && 'Notification' in window && Notification.permission !== 'granted') {
