@@ -109,7 +109,7 @@ export async function api(path, body) {
   return r.json();
 }
 
-const MODULES = ['./sim.js'];
+const MODULES = ['./sim.js', './ui.js'];
 
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }
