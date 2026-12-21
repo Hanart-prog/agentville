@@ -174,3 +174,23 @@ body.editing canvas#scene { cursor: crosshair; }
 .pal.on { border-color: #3ddc84; background: rgba(61,220,132,.14); }
 .tray-hint { font-size: 11.5px; margin-top: 8px; }
 .tray-head .btn.primary { flex: none; }
+
+/* ---------- hire */
+.modal-card.narrow { width: min(520px, 94vw); }
+.hire-form { display: grid; gap: 14px; }
+.hire-form input { font: inherit; font-size: 14px; color: var(--text); background: rgba(0,0,0,0.3); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; }
+.row-end { display: flex; justify-content: flex-end; gap: 8px; }
+.row-end .btn.primary { flex: none; padding-inline: 22px; }
+
+/* ---------- activity feed */
+#feed { position: fixed; left: 12px; bottom: 12px; width: 330px; z-index: 6; display: flex; flex-direction: column-reverse; gap: 6px; pointer-events: none; }
+#feed .feed-toggle { pointer-events: auto; align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 5px 9px; cursor: pointer; font-size: 14px; }
+#feed ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column-reverse; gap: 5px; }
+#feed li { display: grid; grid-template-columns: 20px 1fr auto; gap: 8px; align-items: center; font-size: 12px; background: var(--panel); border: 1px solid var(--line);
+  padding: 7px 10px; border-radius: 10px; animation: slidein .3s ease; }
+#feed li:nth-child(n+5) { opacity: .55; }
+#feed li time { color: var(--muted); font-size: 11px; }
+#feed.collapsed ul { display: none; }
+body.editing #feed { display: none; }
+@keyframes slidein { from { opacity: 0; transform: translateX(-12px); } }
+#roster:not(.hidden) ~ #feed { display: none; }
