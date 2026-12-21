@@ -39,6 +39,7 @@ function resize() {
   app.dpr = Math.min(2, window.devicePixelRatio || 1);
   app.w = window.innerWidth; app.h = window.innerHeight;
   canvas.width = app.w * app.dpr; canvas.height = app.h * app.dpr;
+  if (app.view3d) app.view3d.resize();
   app.weather.set(app.office ? app.office.theme.particles : null, app.w, app.h);
 }
 
@@ -76,7 +77,7 @@ canvas.addEventListener('wheel', (e) => {
 }, { passive: false });
 window.addEventListener('keydown', (e) => {
   if (e.target.closest && e.target.closest('input, textarea, select')) return;
-  if (e.key === 'c' || e.key === 'C') fitCamera();
+  if ((e.key === 'c' || e.key === 'C') && !(app.view3d && app.view3d.active)) fitCamera();
   if (e.key === '?') document.getElementById('help').classList.toggle('hidden');
   if (e.key === 'Escape') document.getElementById('help').classList.add('hidden');
   for (const fn of app.hooks.key) fn(e);
@@ -98,15 +99,22 @@ function frame(now) {
   const env = { t: app.t, extra: [], overlays: [], screenOn: () => false, busyItems: new Set() };
   for (const fn of app.hooks.frame) fn(dt, env);
 
-  ctx.setTransform(app.dpr * app.cam.zoom, 0, 0, app.dpr * app.cam.zoom,
-    app.dpr * (app.w / 2 - app.cam.x * app.cam.zoom), app.dpr * (app.h / 2 - app.cam.y * app.cam.zoom));
-  office.draw(ctx, env, env.extra);
-  for (const fn of app.hooks.world) fn(ctx, env);
-  for (const fn of env.overlays) fn(ctx);
+  // in 3D mode this canvas only paints the sky; WebGL draws the office on top
+  const v3 = app.view3d && app.view3d.active ? app.view3d : null;
+  if (v3) v3.render(env, dt);
+  else {
+    ctx.setTransform(app.dpr * app.cam.zoom, 0, 0, app.dpr * app.cam.zoom,
+      app.dpr * (app.w / 2 - app.cam.x * app.cam.zoom), app.dpr * (app.h / 2 - app.cam.y * app.cam.zoom));
+    office.draw(ctx, env, env.extra);
+    for (const fn of app.hooks.world) fn(ctx, env);
+    for (const fn of env.overlays) fn(ctx);
+  }
 
-  ctx.setTransform(app.dpr, 0, 0, app.dpr, 0, 0);
-  app.weather.step(ctx, app.w, app.h, dt);
-  for (const fn of app.hooks.post) fn(ctx, dt);
+  const pctx = v3 ? v3.post : ctx;
+  pctx.setTransform(app.dpr, 0, 0, app.dpr, 0, 0);
+  if (v3) pctx.clearRect(0, 0, app.w, app.h);
+  app.weather.step(pctx, app.w, app.h, dt);
+  for (const fn of app.hooks.post) fn(pctx, dt);
   requestAnimationFrame(frame);
 }
 
@@ -116,7 +124,7 @@ export async function api(path, body) {
   return r.json();
 }
 
-const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js', './daynight.js', './sound.js'];
+const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js', './daynight.js', './sound.js', './view3d.js'];
 
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }

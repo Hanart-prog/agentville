@@ -33,7 +33,7 @@ export function celebrate(agent) {
   if (a) {
     a.say(`🎉 PR ${num} merged!`, 6000);
     const [wx, wy] = iso(a.x, a.y);
-    const [sx, sy] = worldToScreen(wx, wy - 40);
+    const [sx, sy] = app.view3d && app.view3d.active ? app.view3d.project(a.x, a.y, 1.3) : worldToScreen(wx, wy - 40);
     burst(sx, sy, 140);
     party(a);
   }
