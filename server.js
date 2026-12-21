@@ -34,6 +34,7 @@ const PORT = Number(opt('--port', process.env.AGENT_OFFICE_PORT || 4800));
 const DEMO = flag('--demo');
 const ACTIONS = !flag('--no-actions');
 const HOME = os.homedir();
+const IS_MAC = process.platform === 'darwin', IS_WIN = process.platform === 'win32', IS_LINUX = process.platform === 'linux';
 const STATE_DIR = path.join(HOME, '.agent-office');
 const PUBLIC = path.join(__dirname, 'public');
 const TOKEN = crypto.randomBytes(18).toString('hex');
@@ -87,12 +88,16 @@ const NAME_POOL = ['Pete', 'Maya', 'Jonah', 'Priya', 'Leo', 'Sofia', 'Kai', 'Zar
   'Rafa', 'Mina', 'Gus', 'Luna', 'Ezra', 'Hana', 'Milo', 'Rosa', 'Felix', 'Ada', 'Sam', 'Noor', 'Iris', 'Otto', 'Jade', 'Remy'];
 
 // ---------------------------------------------------------------- process discovery
-const AGENT_RE = /(?:^|\/)(claude|codex|aider|gemini|opencode|goose|amp|cursor-agent|crush|qwen)$/;
+const AGENT_RE = /(?:^|\/)(claude|codex|aider|gemini|opencode|goose|amp|cursor-agent|crush|qwen)(?:\.exe|\.EXE|\.cmd|\.js)?$/;
+// split a command line, keeping "quoted paths with spaces" together; backslashes become slashes
+function tokenize(command) {
+  return (String(command).match(/"[^"]*"|\S+/g) || []).map((t) => t.replace(/^"|"$/g, '').replace(/\\/g, '/'));
+}
 const KIND_LABEL = { claude: 'Claude Code', codex: 'Codex', aider: 'Aider', gemini: 'Gemini CLI', opencode: 'opencode',
   goose: 'Goose', amp: 'Amp', 'cursor-agent': 'Cursor Agent', crush: 'Crush', qwen: 'Qwen Code' };
 
 function agentKind(command) {
-  const toks = command.split(/\s+/);
+  const toks = tokenize(command);
   // native binary, or `node /path/to/bin/claude`
   for (const t of toks.slice(0, 2)) {
     const m = t.match(AGENT_RE);
@@ -104,14 +109,42 @@ function agentKind(command) {
 }
 
 async function listProcesses() {
-  const r = await run('ps', ['-axo', 'pid=,ppid=,tty=,etime=,time=,pcpu=,command=']);
+  if (IS_WIN) {
+    const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate,KernelModeTime,UserModeTime,Name,CommandLine | ConvertTo-Json -Compress';
+    const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 15000 });
+    return parseWinProcs(r.out, Date.now());
+  }
+  // macOS: -ax lists everyone's processes (-e would mean "show environment" there)
+  const r = await run('ps', IS_MAC ? ['-axo', 'pid=,ppid=,tty=,etime=,time=,pcpu=,command='] : ['-eo', 'pid=,ppid=,tty=,etime=,time=,pcpu=,args=']);
+  return parsePs(r.out);
+}
+function parsePs(out) {
   const procs = new Map();
-  for (const line of r.out.split('\n')) {
+  for (const line of out.split('\n')) {
     const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/);
     if (!m) continue;
     procs.set(Number(m[1]), {
-      pid: Number(m[1]), ppid: Number(m[2]), tty: m[3] === '??' ? null : m[3],
+      pid: Number(m[1]), ppid: Number(m[2]), tty: m[3] === '??' || m[3] === '?' ? null : m[3],
       age: parseClock(m[4]), cpu: parseClock(m[5]), pcpu: Number(m[6]), command: m[7],
+    });
+  }
+  return procs;
+}
+// Windows: Win32_Process as JSON. CreationDate comes as "/Date(ms)/" (PowerShell 5) or ISO (7+).
+function parseWinProcs(out, now) {
+  const procs = new Map();
+  let list;
+  try { list = JSON.parse(out); } catch { return procs; }
+  if (!Array.isArray(list)) list = list ? [list] : [];
+  for (const p of list) {
+    if (!p || !p.ProcessId) continue;
+    const d = String(p.CreationDate || '');
+    const ms = /Date\((\d+)/.test(d) ? Number(d.match(/Date\((\d+)/)[1]) : Date.parse(d);
+    procs.set(p.ProcessId, {
+      pid: p.ProcessId, ppid: p.ParentProcessId || 0, tty: null,
+      age: ms ? Math.max(0, (now - ms) / 1000) : 0,
+      cpu: ((Number(p.KernelModeTime) || 0) + (Number(p.UserModeTime) || 0)) / 1e7,
+      pcpu: 0, command: p.CommandLine || p.Name || '',
     });
   }
   return procs;
@@ -119,6 +152,12 @@ async function listProcesses() {
 
 async function cwdsOf(pids) {
   if (!pids.length) return {};
+  if (IS_LINUX) {
+    const out = {};
+    for (const pid of pids) { try { out[pid] = fs.readlinkSync(`/proc/${pid}/cwd`); } catch { } }
+    return out;
+  }
+  if (IS_WIN) return {}; // Windows doesn't expose another process's folder; transcripts fill it in
   const r = await run('lsof', ['-a', '-d', 'cwd', '-p', pids.join(','), '-Fpn']);
   const out = {}; let cur = null;
   for (const line of r.out.split('\n')) {
@@ -128,6 +167,17 @@ async function cwdsOf(pids) {
   return out;
 }
 
+// Terminals and editors on Linux / Windows, by executable name
+const HOST_EXES = {
+  'gnome-terminal-server': 'GNOME Terminal', konsole: 'Konsole', kitty: 'kitty', alacritty: 'Alacritty', 'wezterm-gui': 'WezTerm',
+  ghostty: 'Ghostty', xterm: 'xterm', tilix: 'Tilix', terminator: 'Terminator', 'xfce4-terminal': 'Xfce Terminal', 'mate-terminal': 'MATE Terminal',
+  code: 'Visual Studio Code', 'code-insiders': 'Visual Studio Code - Insiders', cursor: 'Cursor', windsurf: 'Windsurf', codium: 'VSCodium',
+  windowsterminal: 'Windows Terminal', 'openconsole': 'Windows Terminal', conhost: 'Console', alacritty_exe: 'Alacritty',
+};
+function exeName(command) {
+  const t = tokenize(command)[0] || '';
+  return path.posix.basename(t).replace(/\.exe$/i, '').toLowerCase();
+}
 function hostApp(procs, pid) {
   let p = procs.get(pid), hops = 0;
   while (p && hops++ < 40) {
@@ -135,6 +185,10 @@ function hostApp(procs, pid) {
     if (m) {
       const name = path.basename(m[1], '.app');
       return { name, bundle: m[1] };
+    }
+    if (p.pid !== pid) {
+      const exe = exeName(p.command);
+      if (HOST_EXES[exe]) return { name: HOST_EXES[exe], bundle: null, exe, pid: p.pid };
     }
     if (/^tmux|\/tmux( |$)/.test(p.command)) return { name: 'tmux', bundle: null };
     if (/sshd/.test(p.command)) return { name: 'ssh', bundle: null };
@@ -325,7 +379,36 @@ async function parseClaudeTranscript(file) {
   return v;
 }
 
+// The folder is unknown (Windows can't tell us): take the newest sessions in any
+// project and read the folder from the transcript itself.
+async function claudeRecentTranscripts(count) {
+  const root = path.join(HOME, '.claude', 'projects');
+  let dirs; try { dirs = await fsp.readdir(root); } catch { return []; }
+  const all = [];
+  for (const d of dirs) {
+    let files; try { files = await fsp.readdir(path.join(root, d)); } catch { continue; }
+    for (const f of files) {
+      if (!f.endsWith('.jsonl')) continue;
+      try { const st = await fsp.stat(path.join(root, d, f)); if (Date.now() - st.mtimeMs < 2 * 86400000) all.push({ file: path.join(root, d, f), mtime: st.mtimeMs, birth: st.birthtimeMs }); } catch { }
+    }
+  }
+  all.sort((a, b) => b.mtime - a.mtime);
+  const out = all.slice(0, count);
+  for (const t of out) t.cwd = await transcriptCwd(t.file);
+  return out.filter((t) => t.cwd);
+}
+async function transcriptCwd(file) {
+  try {
+    const fh = await fsp.open(file, 'r'); const buf = Buffer.alloc(65536);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0); await fh.close();
+    for (const line of buf.toString('utf8', 0, bytesRead).split('\n')) {
+      try { const o = JSON.parse(line); if (o && typeof o.cwd === 'string') return o.cwd; } catch { }
+    }
+  } catch { }
+  return null;
+}
 async function claudeTranscriptsFor(cwd, count) {
+  if (!cwd) return claudeRecentTranscripts(count);
   const dir = path.join(HOME, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
   let files;
   try { files = await fsp.readdir(dir); } catch { return []; }
@@ -535,7 +618,7 @@ async function buildState() {
   for (const a of agents) { a.cwd = cwds[a.pid] || null; const k = a.kind + '|' + a.cwd; (groups[k] = groups[k] || []).push(a); }
   for (const list of Object.values(groups)) {
     const a0 = list[0];
-    if (!a0.cwd && a0.kind !== 'codex') continue;
+    if (!a0.cwd && a0.kind !== 'codex' && !(a0.kind === 'claude' && IS_WIN)) continue;
     let files = [];
     if (a0.kind === 'claude') files = await claudeTranscriptsFor(a0.cwd, list.length);
     else if (a0.kind === 'codex') {
@@ -998,7 +1081,7 @@ else if (require.main === module) {
   });
 }
 
-module.exports = { stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)
