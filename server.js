@@ -1,0 +1,756 @@
+#!/usr/bin/env node
+// Agent Office: a local server that finds your running coding agents and
+// serves a living office floor for them. Node stdlib only, binds 127.0.0.1.
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+
+// ---------------------------------------------------------------- options
+const argv = process.argv.slice(2);
+const flag = (n) => argv.includes(n);
+const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
+if (flag('--help') || flag('-h')) {
+  console.log(`agent-office [--port 4800] [--demo] [--no-actions]
+
+  --demo        show a synthetic crew instead of your real agents
+  --no-actions  read-only: disable attach, hire and saving the layout
+  --protocol    print the optional STATUS block agents can write`);
+  process.exit(0);
+}
+if (flag('--protocol')) { console.log(PROTOCOL()); process.exit(0); }
+
+const PORT = Number(opt('--port', process.env.AGENT_OFFICE_PORT || 4800));
+const DEMO = flag('--demo');
+const ACTIONS = !flag('--no-actions');
+const HOME = os.homedir();
+const STATE_DIR = path.join(HOME, '.agent-office');
+const PUBLIC = path.join(__dirname, 'public');
+const TOKEN = crypto.randomBytes(18).toString('hex');
+const STARTED = Date.now();
+
+fs.mkdirSync(STATE_DIR, { recursive: true });
+
+// ---------------------------------------------------------------- helpers
+function run(cmd, args, { cwd, timeout = 4000 } = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+      resolve({ ok: !err, code: err ? err.code : 0, out: String(stdout || ''), err: String(stderr || '') });
+    });
+  });
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function readJSON(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+function writeJSON(file, data) {
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, file);
+}
+function parseClock(s) { // "1-02:03:04" | "02:03:04" | "03:04" | "0:01.23"
+  if (!s) return 0;
+  let days = 0;
+  if (s.includes('-')) { const [d, rest] = s.split('-'); days = Number(d); s = rest; }
+  const parts = s.split(':').map(Number);
+  let secs = 0;
+  for (const p of parts) secs = secs * 60 + p;
+  return days * 86400 + secs;
+}
+function clip(s, n = 280) {
+  if (!s) return '';
+  s = String(s).replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n - 1) + '…' : s;
+}
+function hash(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+
+// ---------------------------------------------------------------- persistence
+const PREFS_FILE = path.join(STATE_DIR, 'prefs.json');
+const LAYOUT_FILE = path.join(STATE_DIR, 'layout.json');
+let prefs = readJSON(PREFS_FILE, {});
+prefs.names = prefs.names || {};
+prefs.looks = prefs.looks || {};
+function savePrefs() { try { writeJSON(PREFS_FILE, prefs); } catch (e) { console.error('prefs save failed', e.message); } }
+
+const NAME_POOL = ['Pete', 'Maya', 'Jonah', 'Priya', 'Leo', 'Sofia', 'Kai', 'Zara', 'Omar', 'Nina', 'Theo', 'Ivy',
+  'Rafa', 'Mina', 'Gus', 'Luna', 'Ezra', 'Hana', 'Milo', 'Rosa', 'Felix', 'Ada', 'Sam', 'Noor', 'Iris', 'Otto', 'Jade', 'Remy'];
+
+// ---------------------------------------------------------------- process discovery
+const AGENT_RE = /(?:^|\/)(claude|codex|aider|gemini|opencode|goose|amp|cursor-agent|crush|qwen)$/;
+const KIND_LABEL = { claude: 'Claude Code', codex: 'Codex', aider: 'Aider', gemini: 'Gemini CLI', opencode: 'opencode',
+  goose: 'Goose', amp: 'Amp', 'cursor-agent': 'Cursor Agent', crush: 'Crush', qwen: 'Qwen Code' };
+
+function agentKind(command) {
+  const toks = command.split(/\s+/);
+  // native binary, or `node /path/to/bin/claude`
+  for (const t of toks.slice(0, 2)) {
+    const m = t.match(AGENT_RE);
+    if (m) return m[1];
+    if (/@anthropic-ai\/claude-code/.test(t)) return 'claude';
+    if (/@openai\/codex/.test(t)) return 'codex';
+  }
+  return null;
+}
+
+async function listProcesses() {
+  const r = await run('ps', ['-axo', 'pid=,ppid=,tty=,etime=,time=,pcpu=,command=']);
+  const procs = new Map();
+  for (const line of r.out.split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/);
+    if (!m) continue;
+    procs.set(Number(m[1]), {
+      pid: Number(m[1]), ppid: Number(m[2]), tty: m[3] === '??' ? null : m[3],
+      age: parseClock(m[4]), cpu: parseClock(m[5]), pcpu: Number(m[6]), command: m[7],
+    });
+  }
+  return procs;
+}
+
+async function cwdsOf(pids) {
+  if (!pids.length) return {};
+  const r = await run('lsof', ['-a', '-d', 'cwd', '-p', pids.join(','), '-Fpn']);
+  const out = {}; let cur = null;
+  for (const line of r.out.split('\n')) {
+    if (line[0] === 'p') cur = Number(line.slice(1));
+    else if (line[0] === 'n' && cur) out[cur] = line.slice(1);
+  }
+  return out;
+}
+
+function hostApp(procs, pid) {
+  let p = procs.get(pid), hops = 0;
+  while (p && hops++ < 40) {
+    const m = p.command.match(/^(\/.*?\.app)\//);
+    if (m) {
+      const name = path.basename(m[1], '.app');
+      return { name, bundle: m[1] };
+    }
+    if (/^tmux|\/tmux( |$)/.test(p.command)) return { name: 'tmux', bundle: null };
+    if (/sshd/.test(p.command)) return { name: 'ssh', bundle: null };
+    p = procs.get(p.ppid);
+  }
+  return { name: 'unknown', bundle: null };
+}
+
+function descendants(procs, pid) {
+  const kids = [];
+  const stack = [pid];
+  while (stack.length) {
+    const cur = stack.pop();
+    for (const p of procs.values()) if (p.ppid === cur) { kids.push(p); stack.push(p.pid); }
+  }
+  return kids;
+}
+
+// ---------------------------------------------------------------- git + PR facts
+const gitCache = new Map();
+async function gitFacts(cwd) {
+  const hit = gitCache.get(cwd);
+  if (hit && Date.now() - hit.at < 6000) return hit.v;
+  let v = null;
+  const top = await run('git', ['rev-parse', '--show-toplevel'], { cwd });
+  if (top.ok) {
+    const root = top.out.trim();
+    const [br, st, last, def] = await Promise.all([
+      run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd }),
+      run('git', ['status', '--porcelain'], { cwd }),
+      run('git', ['log', '-1', '--format=%s%x09%cr'], { cwd }),
+      run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd }),
+    ]);
+    const branch = br.out.trim() || null;
+    const base = def.ok ? def.out.trim() : null;
+    let ahead = 0;
+    if (base && branch && `origin/${branch}` !== base) {
+      const a = await run('git', ['rev-list', '--count', `${base}..HEAD`], { cwd });
+      ahead = Number(a.out.trim()) || 0;
+    }
+    const [subject, when] = last.out.trim().split('\t');
+    v = {
+      repo: path.basename(root), root, branch,
+      dirty: st.out.split('\n').filter(Boolean).length,
+      ahead, base: base ? base.replace(/^origin\//, '') : null,
+      lastCommit: subject ? { subject: clip(subject, 120), when } : null,
+    };
+  }
+  gitCache.set(cwd, { at: Date.now(), v });
+  return v;
+}
+
+let ghAvailable = null;
+const prCache = new Map();
+function prFacts(cwd, branch) {
+  // Returns cached PR info immediately and refreshes in the background.
+  if (!branch || ['main', 'master', 'dev', 'develop', 'HEAD', 'trunk'].includes(branch)) return null;
+  const key = cwd + '@' + branch;
+  const hit = prCache.get(key);
+  if (!hit || (Date.now() - hit.at > 60000 && !hit.loading)) {
+    const entry = hit || { v: null };
+    entry.loading = true; entry.at = entry.at || 0;
+    prCache.set(key, entry);
+    (async () => {
+      if (ghAvailable === null) ghAvailable = (await run('gh', ['--version'])).ok;
+      if (ghAvailable) {
+        const r = await run('gh', ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft,reviewDecision'], { cwd, timeout: 10000 });
+        entry.v = r.ok ? JSON.parse(r.out) : null;
+      }
+      entry.at = Date.now(); entry.loading = false;
+    })().catch(() => { entry.loading = false; entry.at = Date.now(); });
+  }
+  return prCache.get(key).v;
+}
+
+// ---------------------------------------------------------------- transcripts
+async function tailLines(file, bytes) {
+  const fh = await fsp.open(file, 'r');
+  try {
+    const { size } = await fh.stat();
+    const start = Math.max(0, size - bytes);
+    const buf = Buffer.alloc(size - start);
+    await fh.read(buf, 0, buf.length, start);
+    const lines = buf.toString('utf8').split('\n');
+    if (start > 0) lines.shift();
+    return lines.filter(Boolean);
+  } finally { await fh.close(); }
+}
+function parseLines(lines) {
+  const out = [];
+  for (const l of lines) { try { out.push(JSON.parse(l)); } catch { /* partial */ } }
+  return out;
+}
+
+function describeTool(name, input) {
+  input = input || {};
+  const f = (p) => p ? path.basename(String(p)) : '';
+  switch (name) {
+    case 'Bash': return `▶ ${clip(input.command || input.description, 90)}`;
+    case 'Edit': case 'MultiEdit': return `✏️ Editing ${f(input.file_path)}`;
+    case 'Write': return `📝 Writing ${f(input.file_path)}`;
+    case 'Read': return `📖 Reading ${f(input.file_path)}`;
+    case 'Grep': return `🔎 Searching for "${clip(input.pattern, 40)}"`;
+    case 'Glob': return `🗂️ Looking for ${clip(input.pattern, 40)}`;
+    case 'WebFetch': case 'WebSearch': return `🌐 ${clip(input.query || input.url, 70)}`;
+    case 'Task': case 'Agent': return `🤝 Delegating: ${clip(input.description || input.prompt, 70)}`;
+    case 'TodoWrite': return '🗒️ Updating the todo list';
+    case 'AskUserQuestion': return '❓ Asking you a question';
+    case 'ExitPlanMode': return '📋 Proposing a plan';
+    default: return `🔧 ${name}`;
+  }
+}
+const LONG_TOOLS = new Set(['Task', 'Agent', 'WebFetch', 'WebSearch', 'Workflow']);
+
+function userText(content) {
+  if (typeof content === 'string') return content.startsWith('<') ? null : content;
+  if (Array.isArray(content)) {
+    const t = content.filter((c) => c.type === 'text' && c.text && !c.text.startsWith('<')).map((c) => c.text).join(' ');
+    return t || null;
+  }
+  return null;
+}
+
+const transcriptCache = new Map();
+async function parseClaudeTranscript(file) {
+  const st = await fsp.stat(file);
+  const hit = transcriptCache.get(file);
+  if (hit && hit.mtime === st.mtimeMs) return hit.v;
+  let entries = parseLines(await tailLines(file, 400 << 10)).filter((e) => (e.type === 'user' || e.type === 'assistant') && !e.isSidechain);
+  let task = null;
+  const findTask = (list) => { for (let i = list.length - 1; i >= 0; i--) { const e = list[i]; if (e.type === 'user') { const t = userText(e.message && e.message.content); if (t) return { text: t, at: e.timestamp }; } } return null; };
+  task = findTask(entries);
+  if (!task && st.size > 400 << 10) task = findTask(parseLines(await tailLines(file, 6 << 20)).filter((e) => e.type === 'user' && !e.isSidechain));
+
+  const last = entries[entries.length - 1];
+  let lastAction = null, lastSaid = null, pending = null, turn = 'unknown', model = null;
+  const answered = new Set();
+  for (const e of entries) {
+    const c = e.message && e.message.content;
+    if (e.type === 'user' && Array.isArray(c)) for (const b of c) if (b.type === 'tool_result') answered.add(b.tool_use_id);
+  }
+  let lastTool = null;
+  for (const e of entries) {
+    if (e.type !== 'assistant') continue;
+    model = (e.message && e.message.model) || model;
+    for (const b of (e.message.content || [])) {
+      if (b.type === 'tool_use') {
+        lastAction = { text: describeTool(b.name, b.input), at: e.timestamp };
+        lastTool = { id: b.id, name: b.name, input: b.input, at: e.timestamp, text: lastAction.text };
+      } else if (b.type === 'text' && b.text) lastSaid = { text: clip(b.text, 400), at: e.timestamp };
+    }
+  }
+  if (lastTool && !answered.has(lastTool.id)) pending = lastTool;
+  if (last) {
+    const sr = last.type === 'assistant' && last.message && last.message.stop_reason;
+    if (last.type === 'assistant' && sr === 'end_turn') turn = 'done';
+    else if (last.type === 'assistant' && sr === null && !pending) turn = 'running';
+    else turn = 'running';
+    if (last.type === 'user' && Array.isArray(last.message.content) && last.message.content.some((b) => b.type === 'text' && /\[Request interrupted/.test(b.text || ''))) turn = 'done';
+  }
+  const v = {
+    sessionId: (last && last.sessionId) || path.basename(file, '.jsonl'),
+    task, lastAction, lastSaid, pending, turn, model, mtime: st.mtimeMs, birth: st.birthtimeMs,
+    branchHint: last && last.gitBranch,
+  };
+  transcriptCache.set(file, { mtime: st.mtimeMs, v });
+  return v;
+}
+
+async function claudeTranscriptsFor(cwd, count) {
+  const dir = path.join(HOME, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+  let files;
+  try { files = await fsp.readdir(dir); } catch { return []; }
+  const stats = [];
+  for (const f of files) {
+    if (!f.endsWith('.jsonl')) continue;
+    try { const s = await fsp.stat(path.join(dir, f)); stats.push({ file: path.join(dir, f), mtime: s.mtimeMs, birth: s.birthtimeMs }); } catch { }
+  }
+  stats.sort((a, b) => b.mtime - a.mtime);
+  return stats.slice(0, count);
+}
+
+// Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl, first line holds cwd.
+const codexMetaCache = new Map();
+async function codexTranscriptsFor(cwd, count) {
+  const base = path.join(HOME, '.codex', 'sessions');
+  const found = [];
+  for (let d = 0; d < 4; d++) {
+    const day = new Date(Date.now() - d * 86400000);
+    const dir = path.join(base, String(day.getFullYear()), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0'));
+    let files; try { files = await fsp.readdir(dir); } catch { continue; }
+    for (const f of files) {
+      if (!f.endsWith('.jsonl')) continue;
+      const file = path.join(dir, f);
+      let meta = codexMetaCache.get(file);
+      if (meta === undefined) {
+        meta = null;
+        try {
+          const fh = await fsp.open(file, 'r'); const buf = Buffer.alloc(16384);
+          const { bytesRead } = await fh.read(buf, 0, buf.length, 0); await fh.close();
+          const first = buf.toString('utf8', 0, bytesRead).split('\n')[0];
+          const o = JSON.parse(first); meta = o.payload && o.payload.cwd;
+        } catch { }
+        codexMetaCache.set(file, meta);
+      }
+      if (cwd === null ? !!meta : meta === cwd) { const s = await fsp.stat(file); found.push({ file, mtime: s.mtimeMs, birth: s.birthtimeMs, cwd: meta }); }
+    }
+  }
+  found.sort((a, b) => b.mtime - a.mtime);
+  return found.slice(0, count);
+}
+
+async function parseCodexTranscript(file) {
+  const st = await fsp.stat(file);
+  const hit = transcriptCache.get(file);
+  if (hit && hit.mtime === st.mtimeMs) return hit.v;
+  const entries = parseLines(await tailLines(file, 1 << 20));
+  let task = null, lastAction = null, lastSaid = null, pending = null, turn = 'unknown', model = null, sessionId = null;
+  for (const e of entries) {
+    const p = e.payload || {};
+    if (e.type === 'session_meta') sessionId = p.id;
+    if (e.type === 'turn_context' && p.model) model = p.model;
+    if (e.type === 'event_msg') {
+      if (p.type === 'user_message' && p.message) task = { text: p.message, at: e.timestamp };
+      else if (p.type === 'agent_message' && p.message) lastSaid = { text: clip(p.message, 400), at: e.timestamp };
+      else if (p.type === 'task_started') { turn = 'running'; pending = null; }
+      else if (p.type === 'task_complete' || p.type === 'turn_aborted') { turn = 'done'; pending = null; }
+      else if (/approval_request/.test(p.type || '')) pending = { name: 'approval', text: '🔐 ' + clip(p.command ? [].concat(p.command).join(' ') : p.reason || 'Needs approval', 90), at: e.timestamp, approval: true };
+      else if (/^(exec_command_end|patch_apply_end)$/.test(p.type || '')) pending = null;
+    }
+    if (e.type === 'response_item' && /call$/.test(p.type || '') && p.name) {
+      let arg = p.arguments || p.input || '';
+      const m = String(arg).match(/cmd\s*[:=]\s*\\?"([^"\\]{1,120})/) || String(arg).match(/"command"\s*:\s*\[?"([^"]{1,120})/);
+      lastAction = { text: m ? `▶ ${clip(m[1], 90)}` : `🔧 ${p.name}`, at: e.timestamp };
+    }
+  }
+  const v = { sessionId: sessionId || path.basename(file), task, lastAction, lastSaid, pending, turn, model, mtime: st.mtimeMs, birth: st.birthtimeMs };
+  transcriptCache.set(file, { mtime: st.mtimeMs, v });
+  return v;
+}
+
+// Optional self-reported STATUS block (OUTBOX.md / AGENT_STATUS.md)
+async function statusBlock(cwd) {
+  for (const f of ['AGENT_STATUS.md', 'OUTBOX.md', '.agent-office/status.md']) {
+    let text; try { text = await fsp.readFile(path.join(cwd, f), 'utf8'); } catch { continue; }
+    const lines = text.split('\n');
+    const idx = lines.map((l) => l.trim()).lastIndexOf('STATUS');
+    if (idx < 0) continue;
+    const out = {};
+    for (const l of lines.slice(idx + 1)) {
+      const m = l.match(/^\s*([a-z_]+)\s*:\s*(.*)$/i);
+      if (!m) { if (l.trim()) break; continue; }
+      out[m[1].toLowerCase()] = m[2].trim();
+    }
+    const meaningful = (v) => v && !/^(none|null|no|n\/a|-|false)$/i.test(v);
+    return {
+      file: f,
+      branch: out.branch || null,
+      ready_for_pr: /^true$/i.test(out.ready_for_pr || ''),
+      done: /^true$/i.test(out.done || ''),
+      blockers: meaningful(out.blockers) ? out.blockers : null,
+      decision: meaningful(out.decision_needed) ? out.decision_needed : null,
+      task: meaningful(out.task) ? out.task : null,
+      next: meaningful(out.next) ? out.next : null,
+    };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- state assembly
+const cpuHistory = new Map(); // pid -> [{t, cpu}]
+let lastState = null, building = null;
+
+async function buildState() {
+  const now = Date.now();
+  const procs = await listProcesses();
+  const candidates = [];
+  for (const p of procs.values()) {
+    if (p.pid === process.pid) continue;
+    const kind = agentKind(p.command);
+    if (!kind) continue;
+    if (/\s(mcp|--version|-v|update|doctor)(\s|$)/.test(p.command)) continue;
+    candidates.push({ ...p, kind });
+  }
+  // drop agents whose ancestor is also an agent (helpers / subagents)
+  const candSet = new Set(candidates.map((c) => c.pid));
+  const agents = candidates.filter((c) => {
+    let q = procs.get(c.ppid), hops = 0;
+    while (q && hops++ < 40) { if (candSet.has(q.pid)) return false; q = procs.get(q.ppid); }
+    return true;
+  });
+  const cwds = await cwdsOf(agents.map((a) => a.pid));
+
+  // map transcripts: agents sharing a cwd+kind get the N most recent sessions
+  const groups = {};
+  for (const a of agents) { a.cwd = cwds[a.pid] || null; const k = a.kind + '|' + a.cwd; (groups[k] = groups[k] || []).push(a); }
+  for (const list of Object.values(groups)) {
+    const a0 = list[0];
+    if (!a0.cwd && a0.kind !== 'codex') continue;
+    let files = [];
+    if (a0.kind === 'claude') files = await claudeTranscriptsFor(a0.cwd, list.length);
+    else if (a0.kind === 'codex') {
+      files = await codexTranscriptsFor(a0.cwd, list.length);
+      // the VS Code extension runs one shared app-server at "/": use its newest sessions
+      if (!files.length && (a0.cwd === '/' || !a0.cwd)) {
+        files = await codexTranscriptsFor(null, list.length);
+      }
+    }
+    files.sort((x, y) => x.birth - y.birth);
+    const byAge = [...list].sort((x, y) => y.age - x.age); // oldest process first
+    byAge.forEach((a, i) => { if (files[i]) { a.transcriptFile = files[i].file; if (files[i].cwd) a.cwd = files[i].cwd; } });
+  }
+
+  const out = await Promise.all(agents.map(async (a) => {
+    // CPU delta over the last ~10s
+    const hist = cpuHistory.get(a.pid) || [];
+    hist.push({ t: now, cpu: a.cpu });
+    while (hist.length > 2 && now - hist[0].t > 12000) hist.shift();
+    cpuHistory.set(a.pid, hist);
+    const kids = descendants(procs, a.pid);
+    const kidCpu = kids.reduce((s, k) => s + k.pcpu, 0);
+    const cpuDelta = hist.length > 1 ? (a.cpu - hist[0].cpu) / Math.max(1, (now - hist[0].t) / 1000) : a.pcpu / 100;
+
+    let ttyIdle = null;
+    if (a.tty) { try { ttyIdle = (now - fs.statSync('/dev/' + a.tty).mtimeMs) / 1000; } catch { } }
+
+    let tr = null;
+    if (a.transcriptFile) {
+      try { tr = a.kind === 'codex' ? await parseCodexTranscript(a.transcriptFile) : await parseClaudeTranscript(a.transcriptFile); } catch { tr = null; }
+    }
+    const git = a.cwd ? await gitFacts(a.cwd) : null;
+    const sb = a.cwd ? await statusBlock(a.cwd) : null;
+    const branch = (sb && sb.branch) || (git && git.branch) || null;
+    const pr = a.cwd && git ? prFacts(a.cwd, branch) : null;
+
+    const trIdle = tr ? (now - tr.mtime) / 1000 : null;
+    const busy = cpuDelta > 0.04 || kidCpu > 5 || (trIdle !== null && trIdle < 12) || (ttyIdle !== null && ttyIdle < 6);
+
+    // ---- status precedence: blocked > working > review > idle
+    let status = 'idle', blocked = null, why = '';
+    if (tr && tr.pending) {
+      const since = (now - Date.parse(tr.pending.at)) / 1000;
+      const toolRunning = kids.some((k) => k.age < since + 2 && !/mcp|node_modules\/.+server/i.test(k.command));
+      if (tr.pending.approval) blocked = `Waiting for your approval: ${tr.pending.text}`;
+      else if (tr.pending.name === 'AskUserQuestion') blocked = 'Asking you a question — answer in the terminal';
+      else if (tr.pending.name === 'ExitPlanMode') blocked = 'Waiting for you to approve a plan';
+      else if (since > 6 && !toolRunning && !LONG_TOOLS.has(tr.pending.name) && cpuDelta < 0.04) blocked = `Probably waiting for your permission: ${tr.pending.text}`;
+    }
+    if (sb && sb.blockers) blocked = blocked || sb.blockers;
+    if (sb && sb.decision) blocked = blocked || `Decision needed: ${sb.decision}`;
+
+    const prOpen = pr && pr.state === 'OPEN';
+    const readyInferred = git && !prOpen && git.ahead > 0 && git.dirty === 0 && branch && branch !== git.base;
+    if (blocked) { status = 'blocked'; why = blocked; }
+    else if ((tr && tr.turn === 'running' && (busy || (trIdle !== null && trIdle < 120))) || (!tr && busy) || (sb && !sb.done && busy)) { status = 'working'; why = 'Turn in progress'; }
+    else if ((sb && sb.ready_for_pr) || prOpen || readyInferred) {
+      status = 'review';
+      why = prOpen ? `PR #${pr.number} is open${pr.reviewDecision ? ' · ' + pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : ''}` : sb && sb.ready_for_pr ? 'Reported ready for PR' : `${git.ahead} commit(s) ahead of ${git.base}, clean tree`;
+    } else { status = 'idle'; why = tr && tr.turn === 'done' ? 'Finished the turn — waiting for you' : 'Quiet'; }
+
+    const key = `${a.kind}:${a.cwd}#${tr ? tr.sessionId : a.tty || 'pid' + a.pid}`;
+    return {
+      id: String(a.pid), key, pid: a.pid, kind: a.kind, kindLabel: KIND_LABEL[a.kind] || a.kind,
+      cwd: a.cwd, tty: a.tty, host: hostApp(procs, a.pid).name, uptime: a.age,
+      cpu: Math.round(cpuDelta * 1000) / 10,
+      status, why, blocked,
+      task: (sb && sb.task) || (tr && tr.task ? clip(tr.task.text, 500) : null),
+      taskAt: tr && tr.task ? tr.task.at : null,
+      doing: tr && tr.lastAction ? tr.lastAction.text : null,
+      said: tr && tr.lastSaid ? tr.lastSaid.text : null,
+      next: sb && sb.next,
+      model: tr && tr.model,
+      lastActivity: trIdle !== null ? Math.round(trIdle) : ttyIdle !== null ? Math.round(ttyIdle) : null,
+      git: git ? { ...git, branch } : (branch ? { branch } : null),
+      pr: pr || null,
+      statusFile: sb ? sb.file : null,
+      transcript: a.transcriptFile ? path.basename(a.transcriptFile) : null,
+    };
+  }));
+
+  for (const pid of cpuHistory.keys()) if (!procs.has(pid)) cpuHistory.delete(pid);
+  assignNames(out);
+  return { mode: 'live', generatedAt: now, agents: out };
+}
+
+function assignNames(agents) {
+  const used = new Set();
+  let dirty = false;
+  for (const a of agents) if (prefs.names[a.key]) used.add(prefs.names[a.key]);
+  for (const a of agents) {
+    if (!prefs.names[a.key]) {
+      let i = hash(a.key) % NAME_POOL.length, n = 0;
+      while (used.has(NAME_POOL[i]) && n++ < NAME_POOL.length) i = (i + 1) % NAME_POOL.length;
+      let name = NAME_POOL[i];
+      if (used.has(name)) name += ' ' + (used.size + 1);
+      prefs.names[a.key] = name; dirty = true;
+    }
+    a.name = prefs.names[a.key];
+    a.look = prefs.looks[a.key] || null;
+    used.add(a.name);
+  }
+  const keys = Object.keys(prefs.names);
+  if (keys.length > 600) { for (const k of keys.slice(0, keys.length - 600)) delete prefs.names[k]; dirty = true; }
+  if (dirty) savePrefs();
+}
+
+async function getState() {
+  if (lastState && Date.now() - lastState.generatedAt < 1500) return lastState;
+  if (!building) building = buildState().then((s) => { lastState = s; return s; }).finally(() => { building = null; });
+  return building;
+}
+
+// ---------------------------------------------------------------- demo crew
+const DEMO_CREW = [
+  ['Pete', 'claude', 'storefront', 'feat/checkout-v2', 'Rebuild the checkout flow with Stripe Elements and add tests for coupon codes', '✏️ Editing CheckoutForm.tsx'],
+  ['Maya', 'codex', 'storefront', 'fix/cart-race', 'Fix the race condition when two tabs update the cart at once', '▶ npm test -- cart'],
+  ['Jonah', 'claude', 'api-gateway', 'feat/rate-limits', 'Add per-tenant rate limiting to the gateway using a sliding window', '📖 Reading limiter.go'],
+  ['Priya', 'claude', 'mobile-app', 'chore/upgrade-expo', 'Upgrade Expo SDK and fix the breaking navigation changes', '▶ npx expo-doctor'],
+  ['Leo', 'codex', 'data-pipeline', 'feat/dedupe-events', 'Deduplicate late-arriving events in the nightly batch job', '🔎 Searching for "event_id"'],
+  ['Sofia', 'claude', 'docs-site', 'docs/getting-started', 'Rewrite the getting started guide and add copyable snippets', '📝 Writing quickstart.mdx'],
+  ['Kai', 'claude', 'auth-service', 'sec/rotate-keys', 'Rotate signing keys without logging users out', '🔐 Wants to run: kubectl apply -f secrets.yaml'],
+  ['Zara', 'codex', 'storefront', 'perf/image-cdn', 'Move product images to the CDN and add responsive srcsets', '▶ npm run build'],
+];
+const DEMO_CYCLE = ['working', 'working', 'working', 'review', 'idle', 'working', 'blocked', 'idle'];
+function demoState() {
+  const t = Math.floor((Date.now() - STARTED) / 1000);
+  const agents = DEMO_CREW.map(([name, kind, repo, branch, task, doing], i) => {
+    const phase = Math.floor((t + i * 23) / (38 + i * 5));
+    let status = DEMO_CYCLE[(phase + i) % DEMO_CYCLE.length];
+    if (status === 'blocked' && i % 3 !== 1) status = 'working';
+    const key = 'demo:' + name;
+    const pr = status === 'review' ? { number: 400 + i * 7, title: task, url: 'https://github.com/example/' + repo + '/pull/' + (400 + i * 7), state: 'OPEN', isDraft: false, reviewDecision: i % 2 ? 'REVIEW_REQUIRED' : 'CHANGES_REQUESTED' } : null;
+    return {
+      id: 'demo-' + i, key, pid: 40000 + i * 13, kind, kindLabel: KIND_LABEL[kind], name: prefs.names[key] || name, look: prefs.looks[key] || null,
+      cwd: `~/code/${repo}`, tty: 'ttys00' + i, host: i % 3 ? 'Terminal' : 'iTerm2', uptime: 600 + t + i * 400, cpu: status === 'working' ? 12 + (i * 7) % 30 : 0,
+      status, why: status === 'blocked' ? 'Waiting for your approval' : status === 'review' ? `PR #${pr.number} is open` : status === 'working' ? 'Turn in progress' : 'Finished the turn — waiting for you',
+      blocked: status === 'blocked' ? (i === 6 ? 'Waiting for your approval: kubectl apply -f secrets.yaml' : 'Asking you a question — which payment provider should be the default?') : null,
+      task, taskAt: null, doing: status === 'idle' ? null : doing, said: status === 'idle' ? 'All done! Tests are green. Want me to open the PR?' : null,
+      model: kind === 'claude' ? 'claude-opus-5-5' : 'gpt-6.1', lastActivity: status === 'working' ? 2 : 140,
+      git: { repo, branch, dirty: status === 'working' ? (i * 3) % 9 + 1 : 0, ahead: (i % 4) + 1, base: 'main', lastCommit: { subject: 'wip: ' + task.toLowerCase().slice(0, 40), when: `${i + 2} minutes ago` } },
+      pr, demo: true,
+    };
+  });
+  return { mode: 'demo', generatedAt: Date.now(), agents };
+}
+
+// ---------------------------------------------------------------- actions (macOS)
+function asString(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
+function shQuote(s) { return "'" + String(s).replace(/'/g, `'\\''`) + "'"; }
+
+async function attach(agent) {
+  if (process.platform !== 'darwin') return { ok: false, message: 'Attach is only implemented for macOS right now.' };
+  const tty = agent.tty && /^ttys?\d+$/.test(agent.tty) ? '/dev/' + agent.tty : null;
+  const host = agent.host;
+  if (tty && host === 'Terminal') {
+    const r = await run('osascript', ['-e', `tell application "Terminal"
+  repeat with w in windows
+    repeat with t in tabs of w
+      if tty of t is ${asString(tty)} then
+        set selected tab of w to t
+        set index of w to 1
+        activate
+        return "ok"
+      end if
+    end repeat
+  end repeat
+end tell
+return "missing"`]);
+    if (r.out.trim() === 'ok') return { ok: true, message: `Opened ${agent.name}'s Terminal tab` };
+    return { ok: false, message: r.err ? 'macOS blocked it: allow Automation for Terminal in System Settings › Privacy & Security.' : 'Could not find that Terminal tab.' };
+  }
+  if (tty && /iTerm/.test(host)) {
+    const r = await run('osascript', ['-e', `tell application "iTerm2"
+  repeat with w in windows
+    repeat with t in tabs of w
+      repeat with s in sessions of t
+        if tty of s is ${asString(tty)} then
+          select w
+          select t
+          select s
+          activate
+          return "ok"
+        end if
+      end repeat
+    end repeat
+  end repeat
+end tell
+return "missing"`]);
+    if (r.out.trim() === 'ok') return { ok: true, message: `Opened ${agent.name}'s iTerm session` };
+    return { ok: false, message: 'Could not find that iTerm session (check Automation permissions).' };
+  }
+  if (host === 'tmux' && tty) {
+    const sess = await run('tmux', ['list-panes', '-a', '-F', '#{pane_tty} #{session_name}:#{window_index}.#{pane_index}']);
+    const line = sess.out.split('\n').find((l) => l.startsWith(tty + ' '));
+    if (line) {
+      const target = line.split(' ')[1];
+      await run('osascript', ['-e', `tell application "Terminal" to do script ${asString('tmux attach -t ' + shQuote(target.split(':')[0]) + ' \\; select-pane -t ' + shQuote(target))}`, '-e', 'tell application "Terminal" to activate']);
+      return { ok: true, message: `Attached to tmux ${target} in a new Terminal window` };
+    }
+  }
+  // Editors and other terminals: bring the host app to the front.
+  const procs = await listProcesses();
+  const h = hostApp(procs, agent.pid);
+  if (h.bundle) {
+    await run('open', ['-a', h.bundle]);
+    const where = /Code|Cursor|Windsurf/.test(h.name) ? `the ${agent.kindLabel} panel in ${h.name}` : h.name;
+    return { ok: true, message: `Brought ${h.name} to the front — ${agent.name} lives in ${where} (${agent.cwd}).` };
+  }
+  return { ok: false, message: `${agent.name} isn't attached to a terminal window I can open (host: ${host}).` };
+}
+
+const HIRE_CMDS = { claude: 'claude', codex: 'codex', aider: 'aider', gemini: 'gemini' };
+async function hire({ dir, kind }) {
+  if (process.platform !== 'darwin') return { ok: false, message: 'Hiring opens a Terminal window and is only implemented on macOS.' };
+  const cmd = HIRE_CMDS[kind];
+  if (!cmd) return { ok: false, message: 'Unknown agent type.' };
+  let full = String(dir || '').trim().replace(/^~(?=$|\/)/, HOME);
+  if (!full || !path.isAbsolute(full)) return { ok: false, message: 'Give an absolute folder path (or start with ~/).' };
+  try { if (!fs.statSync(full).isDirectory()) throw 0; } catch { return { ok: false, message: 'That folder does not exist.' }; }
+  const r = await run('osascript', ['-e', `tell application "Terminal" to do script ${asString('cd ' + shQuote(full) + ' && ' + cmd)}`, '-e', 'tell application "Terminal" to activate']);
+  return r.ok ? { ok: true, message: `New ${KIND_LABEL[kind]} hire is setting up a desk in ${path.basename(full)}…` } : { ok: false, message: 'Terminal refused: ' + clip(r.err, 140) };
+}
+
+// ---------------------------------------------------------------- http
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+
+function send(res, code, body, type = 'application/json') {
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = '';
+    req.on('data', (c) => { data += c; if (data.length > 2e6) { reject(new Error('too big')); req.destroy(); } });
+    req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch (e) { reject(e); } });
+  });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!ALLOWED_HOSTS.has(req.headers.host)) return send(res, 403, { error: 'bad host' });
+    const url = new URL(req.url, `http://${req.headers.host}`);
+
+    if (req.method === 'POST') {
+      const origin = req.headers.origin;
+      if (origin && !ALLOWED_HOSTS.has(origin.replace(/^https?:\/\//, ''))) return send(res, 403, { error: 'bad origin' });
+      if (req.headers['x-office-token'] !== TOKEN) return send(res, 403, { error: 'bad token' });
+      const body = await readBody(req);
+      const isDemo = DEMO || body.demo;
+      if (url.pathname === '/api/layout') {
+        if (!ACTIONS) return send(res, 403, { error: 'read-only' });
+        writeJSON(LAYOUT_FILE, body.layout); return send(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/prefs') {
+        if (typeof body.theme === 'string') prefs.theme = body.theme.slice(0, 40);
+        if (body.key && typeof body.name === 'string' && body.name.trim()) prefs.names[body.key] = body.name.trim().slice(0, 24);
+        if (body.key && body.look && typeof body.look === 'object') prefs.looks[body.key] = body.look;
+        if (body.npcs !== undefined) prefs.npcs = !!body.npcs;
+        savePrefs(); lastState = null; return send(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/attach') {
+        if (!ACTIONS) return send(res, 403, { ok: false, message: 'Started with --no-actions.' });
+        if (isDemo) return send(res, 200, { ok: false, message: 'Demo crew lives in your imagination — run without --demo to attach to real agents.' });
+        const state = await getState();
+        const agent = state.agents.find((a) => a.id === String(body.id));
+        if (!agent) return send(res, 404, { ok: false, message: 'That agent has left the office.' });
+        return send(res, 200, await attach(agent));
+      }
+      if (url.pathname === '/api/open-folder') {
+        if (!ACTIONS || isDemo) return send(res, 200, { ok: false, message: 'Not available here.' });
+        const state = await getState();
+        const agent = state.agents.find((a) => a.id === String(body.id));
+        if (!agent || !agent.cwd) return send(res, 404, { ok: false, message: 'Unknown agent.' });
+        await run('open', [agent.cwd]); return send(res, 200, { ok: true, message: 'Opened in Finder' });
+      }
+      if (url.pathname === '/api/hire') {
+        if (!ACTIONS) return send(res, 403, { ok: false, message: 'Started with --no-actions.' });
+        return send(res, 200, await hire(body));
+      }
+      return send(res, 404, { error: 'not found' });
+    }
+
+    if (url.pathname === '/api/state') {
+      const s = DEMO || url.searchParams.get('demo') === '1' ? demoState() : await getState();
+      return send(res, 200, s);
+    }
+    if (url.pathname === '/api/config') {
+      return send(res, 200, { layout: readJSON(LAYOUT_FILE, null), theme: prefs.theme || null, npcs: prefs.npcs !== false, demo: DEMO, actions: ACTIONS, platform: process.platform, home: HOME });
+    }
+
+    // static
+    let p = decodeURIComponent(url.pathname);
+    if (p === '/') p = '/index.html';
+    const file = path.normalize(path.join(PUBLIC, p));
+    if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
+    let data;
+    try { data = await fsp.readFile(file); } catch { return send(res, 404, 'not found', 'text/plain'); }
+    if (p === '/index.html') data = Buffer.from(data.toString('utf8').replace('__OFFICE_TOKEN__', TOKEN));
+    return send(res, 200, data, MIME[path.extname(file)] || 'application/octet-stream');
+  } catch (e) {
+    console.error(e);
+    send(res, 500, { error: String(e.message || e) });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`\n  🏢  Agent Office is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
+  if (!ACTIONS) console.log('  read-only mode: attach, hire and layout saving are off\n');
+});
+
+function PROTOCOL() {
+  return `## Agent Office status (optional)
+When you finish a chunk of work, end AGENT_STATUS.md in the repo root with:
+
+STATUS
+branch: <your working branch>
+ready_for_pr: true|false
+decision_needed: <short question, or none>
+done: true|false
+blockers: <one line, or none>
+task: <what you are doing>
+next: <one line>
+`;
+}
