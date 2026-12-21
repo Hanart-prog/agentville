@@ -194,3 +194,7 @@ body.editing canvas#scene { cursor: crosshair; }
 body.editing #feed { display: none; }
 @keyframes slidein { from { opacity: 0; transform: translateX(-12px); } }
 #roster:not(.hidden) ~ #feed { display: none; }
+
+/* ---------- shortcuts */
+.keys { display: grid; grid-template-columns: auto 1fr; gap: 9px 14px; align-items: center; font-size: 13.5px; }
+.keys kbd { justify-self: start; font-size: 12px; padding: 3px 8px; }

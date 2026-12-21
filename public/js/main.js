@@ -77,9 +77,13 @@ canvas.addEventListener('wheel', (e) => {
 window.addEventListener('keydown', (e) => {
   if (e.target.closest && e.target.closest('input, textarea, select')) return;
   if (e.key === 'c' || e.key === 'C') fitCamera();
+  if (e.key === '?') document.getElementById('help').classList.toggle('hidden');
+  if (e.key === 'Escape') document.getElementById('help').classList.add('hidden');
   for (const fn of app.hooks.key) fn(e);
 });
 window.addEventListener('resize', resize);
+document.querySelector('#help .close').onclick = () => document.getElementById('help').classList.add('hidden');
+document.getElementById('help').onclick = (e) => { if (e.target.id === 'help') e.target.classList.add('hidden'); };
 
 // ---------------------------------------------------------------- loop
 let last = performance.now();

@@ -355,7 +355,12 @@ export function actorAt(px, py) {
 
 export function init() {
   app.hooks.frame.push(update);
-  app.hooks.click.push({ click(e) { const a = actorAt(e.clientX, e.clientY); if (a) { sim.select(a.id); return true; } return false; } });
+  app.hooks.click.push({ click(e) {
+    const a = actorAt(e.clientX, e.clientY);
+    if (a) { sim.select(a.id); return true; }
+    if (sim.selected) sim.select(null);
+    return false;
+  } });
   app.hooks.hover.push((e) => { document.getElementById('scene').classList.toggle('pointer', !!actorAt(e.clientX, e.clientY)); });
   sim.demo = !!(app.config && app.config.demo);
   poll();
