@@ -41,7 +41,7 @@ Want it always on? Install the `agentville` command and let it start at login:
 
 ```bash
 npm install -g agentville-office    # adds the `agentville` command (or `npm link` in a clone)
-agentville --install-autostart      # runs in the background, starts at login (macOS)
+agentville --install-autostart      # runs in the background, starts at login (macOS, Linux, Windows)
 agentville                          # opens the office (or starts it)
 agentville --uninstall-autostart    # undo
 ```
@@ -121,7 +121,7 @@ Run `node server.js --protocol` to print instructions you can paste into a
 | **🎉 Merges** | When an agent's PR merges: confetti, cheers, and the idle crew heads to the bar (`P` for a test party) |
 | **🔊 Sound** (`M`) | Optional, off by default: typing, pool balls, the coffee machine, a chime when someone needs you |
 | **🛠 Edit office** (`E`) | Place, drag, rotate (`R`), duplicate (`D`) and delete furniture: pool tables, foosball, bar counters, arcade cabinets, nap pods, fish tanks… |
-| **➕ Hire** | Opens a new Terminal window and starts an agent in the folder you pick |
+| **➕ Hire** | Opens a new terminal window and starts an agent in the folder you pick |
 | **🎨 Customize** | Rename agents and pick their hair, outfit and accessories |
 | **Visitors** (`V`) | The pizza guy, the janitor, IT, a rubber duck consultant, Mochi the cat and theme guests drop by to comment on your agents' work |
 
@@ -145,11 +145,20 @@ node server.js [--port 4800] [--demo] [--no-actions]
 
 ## Notes
 
-- **Attach on macOS** uses AppleScript. The first time, macOS asks whether your
-  terminal (or Node) may control Terminal or iTerm2. Allow it in System Settings ›
-  Privacy & Security › Automation.
-- Agents in editor extensions (VS Code, Cursor) can't be focused down to the exact
-  panel, so Attach brings the editor to the front.
+- **Works on macOS, Linux and Windows.** What Attach can do depends on where the
+  agent runs:
+
+  | | macOS | Linux | Windows |
+  |---|---|---|---|
+  | Terminal app | exact tab (Terminal, iTerm2) | brings the window forward (needs `xdotool`, X11) | brings the window forward |
+  | tmux | reattaches in a new window | reattaches in a new window | — |
+  | VS Code / Cursor | opens the exact Claude conversation | same | same |
+
+- **First Attach on macOS:** macOS asks whether Agentville may control Terminal or
+  iTerm2. Allow it in System Settings › Privacy & Security › Automation.
+- **Windows** can't see which folder another program is in, so Agentville reads
+  it from each Claude session's transcript. Brand-new sessions show up once you
+  send them a first message.
 - **3D mode** uses [three.js](https://threejs.org) (MIT), bundled in
   `public/vendor/three`, so everything works offline.
 - Two agents in the same folder are told apart by their transcripts. For clean

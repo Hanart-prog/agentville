@@ -1095,12 +1095,48 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-// ---------------------------------------------------------------- run at login (macOS launchd)
+// ---------------------------------------------------------------- run at login
+// macOS: launchd agent. Linux: systemd user service. Windows: hidden launcher in Startup.
 const PLIST = path.join(HOME, 'Library', 'LaunchAgents', 'com.agentville.office.plist');
+const UNIT = path.join(process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'), 'systemd', 'user', 'agentville.service');
+const STARTUP_VBS = path.join(process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', 'agentville.vbs');
+const serverArgs = () => [process.execPath, path.join(__dirname, 'server.js'), '--no-open', '--port', String(PORT)];
+const ready = () => console.log(`  ✓ Agentville now starts at login and is running → http://127.0.0.1:${PORT}`);
+
 async function installAutostart() {
-  if (process.platform !== 'darwin') { console.log('  auto-start is only set up for macOS'); return; }
+  fs.mkdirSync(STATE_DIR, { recursive: true });
+  if (IS_LINUX) {
+    const q = (a) => (/[\s"\\]/.test(a) ? '"' + a.replace(/(["\\])/g, '\\$1') + '"' : a);
+    fs.mkdirSync(path.dirname(UNIT), { recursive: true });
+    fs.writeFileSync(UNIT, `[Unit]
+Description=Agentville, an office for your AI coding agents
+
+[Service]
+ExecStart=${serverArgs().map(q).join(' ')}
+Restart=on-failure
+StandardOutput=append:${path.join(STATE_DIR, 'server.log')}
+StandardError=append:${path.join(STATE_DIR, 'server.log')}
+
+[Install]
+WantedBy=default.target
+`);
+    await run('systemctl', ['--user', 'daemon-reload']);
+    const r = await run('systemctl', ['--user', 'enable', '--now', 'agentville.service']);
+    if (r.ok) ready(); else console.log(`  wrote ${UNIT}, but systemctl said: ${r.err.trim() || 'no systemd user session'}`);
+    return;
+  }
+  if (IS_WIN) {
+    // wscript runs node with no console window; the log goes to ~/.agent-office/server.log
+    const cmd = `cmd /c ""${process.execPath}" "${path.join(__dirname, 'server.js')}" --no-open --port ${PORT} >> "${path.join(STATE_DIR, 'server.log')}" 2>&1"`;
+    fs.mkdirSync(path.dirname(STARTUP_VBS), { recursive: true });
+    fs.writeFileSync(STARTUP_VBS, `' Agentville: start the office at login\r\nCreateObject("WScript.Shell").Run "${cmd.replace(/"/g, '""')}", 0, False\r\n`);
+    const r = await run('wscript.exe', [STARTUP_VBS]);
+    if (r.ok) ready(); else console.log(`  wrote ${STARTUP_VBS}; it will start at next login`);
+    return;
+  }
+  if (!IS_MAC) { console.log('  auto-start is set up for macOS, Linux (systemd) and Windows'); return; }
   const xml = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const args = [process.execPath, path.join(__dirname, 'server.js'), '--no-open', '--port', String(PORT)];
+  const args = serverArgs();
   const pathEnv = [...new Set([path.dirname(process.execPath), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'])].join(':');
   const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -1118,9 +1154,21 @@ async function installAutostart() {
   await run('launchctl', ['bootout', `gui/${process.getuid()}`, PLIST]);
   fs.writeFileSync(PLIST, plist);
   const r = await run('launchctl', ['bootstrap', `gui/${process.getuid()}`, PLIST]);
-  console.log(r.ok ? `  ✓ Agentville now starts at login and is running → http://127.0.0.1:${PORT}` : `  launchctl said: ${r.err.trim()}`);
+  if (r.ok) ready(); else console.log(`  launchctl said: ${r.err.trim()}`);
 }
 async function uninstallAutostart() {
+  if (IS_LINUX) {
+    await run('systemctl', ['--user', 'disable', '--now', 'agentville.service']);
+    try { fs.unlinkSync(UNIT); await run('systemctl', ['--user', 'daemon-reload']); console.log('  ✓ auto-start removed and the background server stopped'); } catch { console.log('  auto-start was not installed'); }
+    return;
+  }
+  if (IS_WIN) {
+    try { fs.unlinkSync(STARTUP_VBS); } catch { console.log('  auto-start was not installed'); return; }
+    // stop the background server: whatever is listening on our port
+    await run('powershell.exe', ['-NoProfile', '-Command', `Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq 'node') { Stop-Process -Id $p.Id -Force } }`]);
+    console.log('  ✓ auto-start removed and the background server stopped');
+    return;
+  }
   await run('launchctl', ['bootout', `gui/${process.getuid()}`, PLIST]);
   try { fs.unlinkSync(PLIST); console.log('  ✓ auto-start removed and the background server stopped'); } catch { console.log('  auto-start was not installed'); }
 }
