@@ -92,6 +92,11 @@ function chooseSpot(a, mode) {
     if (rs.length) return pick(rs);
     return null;
   }
+  // party time after a merge: everyone heads for the bar
+  if (a.party && performance.now() < a.party) {
+    const bar = spots.filter((s) => (s.act === 'drink' || s.room === 'bar') && isFree(s, a));
+    if (bar.length) return pick(bar);
+  }
   // idle: join a friend at a game sometimes, otherwise any fun spot
   const fun = spots.filter((s) => FUN.has(s.act) && s.room !== 'review' && isFree(s, a) && (s.room !== 'main' || s.act === 'chat'));
   if (!fun.length) return null;
@@ -112,6 +117,10 @@ function retarget(a) {
   if (s) a.goTo(s.x, s.y);
   else { const t = app.office.nav.randomTileIn(mode === 'work' ? 'main' : mode === 'review' ? 'review' : pick(['lounge', 'rec', 'bar'])); a.goTo(t.x, t.y); }
   a.idleUntil = performance.now() + 25000 + Math.random() * 45000;
+}
+export function party(a, ms = 90000) {
+  a.party = performance.now() + ms;
+  if (a.mode === 'idle') { release(a); retarget(a); }
 }
 export function retargetAll() { for (const a of sim.actors.values()) if (a.kind === 'agent' && !a.leaving) { if (a.desk && !app.office.nav.spots.some((s) => s.key === a.desk)) a.desk = null; release(a); retarget(a); } }
 

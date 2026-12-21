@@ -200,7 +200,7 @@ function prFacts(cwd, branch) {
     (async () => {
       if (ghAvailable === null) ghAvailable = (await run('gh', ['--version'])).ok;
       if (ghAvailable) {
-        const r = await run('gh', ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft,reviewDecision'], { cwd, timeout: 10000 });
+        const r = await run('gh', ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft,reviewDecision,mergedAt'], { cwd, timeout: 10000 });
         entry.v = r.ok ? JSON.parse(r.out) : null;
       }
       entry.at = Date.now(); entry.loading = false;
@@ -639,7 +639,13 @@ function demoState() {
     let status = DEMO_CYCLE[(phase + i) % DEMO_CYCLE.length];
     if (status === 'blocked' && i % 3 !== 1) status = 'working';
     const key = 'demo:' + name;
-    const pr = status === 'review' ? { number: 400 + i * 7, title: task, url: 'https://github.com/example/' + repo + '/pull/' + (400 + i * 7), state: 'OPEN', isDraft: false, reviewDecision: i % 2 ? 'REVIEW_REQUIRED' : 'CHANGES_REQUESTED' } : null;
+    // the phase right after review merges the PR, so the demo shows celebrations
+    let prev = DEMO_CYCLE[(phase - 1 + i + DEMO_CYCLE.length * 4) % DEMO_CYCLE.length];
+    if (prev === 'blocked' && i % 3 !== 1) prev = 'working';
+    const num = 400 + i * 7 + phase * 3;
+    const merged = status === 'idle' && prev === 'review';
+    const prNum = merged ? num - 3 : num;
+    const pr = status === 'review' || merged ? { number: prNum, title: task, url: 'https://github.com/example/' + repo + '/pull/' + prNum, state: merged ? 'MERGED' : 'OPEN', isDraft: false, reviewDecision: merged ? 'APPROVED' : i % 2 ? 'REVIEW_REQUIRED' : 'CHANGES_REQUESTED', mergedAt: merged ? new Date(STARTED + (phase * (38 + i * 5) - i * 23) * 1000).toISOString() : null } : null;
     return {
       id: 'demo-' + i, key, pid: 40000 + i * 13, kind, kindLabel: KIND_LABEL[kind], name: prefs.names[key] || name, look: prefs.looks[key] || null,
       cwd: `~/code/${repo}`, tty: 'ttys00' + i, host: i % 3 ? 'Terminal' : 'iTerm2', uptime: 600 + t + i * 400, cpu: status === 'working' ? 12 + (i * 7) % 30 : 0,

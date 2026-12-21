@@ -14,7 +14,7 @@ export const app = {
   cam: { x: 0, y: 0, zoom: 1 },
   t: 0,
   w: 0, h: 0, dpr: 1,
-  hooks: { frame: [], click: [], key: [], hover: [] },
+  hooks: { frame: [], click: [], key: [], hover: [], post: [] },
 };
 
 // ---------------------------------------------------------------- camera
@@ -104,6 +104,7 @@ function frame(now) {
 
   ctx.setTransform(app.dpr, 0, 0, app.dpr, 0, 0);
   app.weather.step(ctx, app.w, app.h, dt);
+  for (const fn of app.hooks.post) fn(ctx, dt);
   requestAnimationFrame(frame);
 }
 
@@ -113,7 +114,7 @@ export async function api(path, body) {
   return r.json();
 }
 
-const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js'];
+const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js'];
 
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }
