@@ -419,9 +419,11 @@ const DECOR = {
   },
   jukebox(ctx, p, env) {
     const [sx, sy] = iso(p.x + p.w / 2, p.y + p.h, p.z + p.d + 0.6);
+    ctx.save();
     ctx.fillStyle = `hsl(${(env.t * 90) % 360},90%,60%)`;
     ctx.font = '12px system-ui'; ctx.textAlign = 'center';
     ctx.fillText(['♪', '♫', '♬'][Math.floor(env.t * 2) % 3], sx + Math.sin(env.t * 2) * 6, sy - 10 - (env.t * 10) % 12);
+    ctx.restore();
   },
   dart(ctx, p) {
     const [sx, sy] = iso(p.x + p.w / 2, p.y + p.h, p.z + p.d / 2);

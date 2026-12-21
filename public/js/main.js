@@ -109,6 +109,8 @@ export async function api(path, body) {
   return r.json();
 }
 
+const MODULES = ['./sim.js'];
+
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }
   const layout = app.config.layout && app.config.layout.items ? app.config.layout : defaultLayout();
@@ -116,8 +118,9 @@ async function boot() {
   resize();
   fitCamera();
   // feature modules register themselves on app.hooks
-  const mods = await Promise.allSettled([]);
-  mods.forEach((m) => m.status === 'rejected' && console.error(m.reason));
+  for (const path of MODULES) {
+    try { const m = await import(path); if (m.init) m.init(); } catch (e) { console.error('module failed', path, e); }
+  }
   requestAnimationFrame(frame);
 }
 boot();
