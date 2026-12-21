@@ -64,11 +64,13 @@ function renderRoster() {
     </ul>
     <div class="drawer-foot">
       <label class="toggle"><input type="checkbox" class="demo" ${sim.demo ? 'checked' : ''} ${app.config && app.config.demo ? 'disabled' : ''}> Show demo crew</label>
+      <label class="toggle"><input type="checkbox" class="npcs" ${localStorage.getItem('npcs') !== '0' ? 'checked' : ''}> Visitors drop by (press V to summon one)</label>
       <label class="toggle"><input type="checkbox" class="notify" ${localStorage.getItem('notify') === '1' ? 'checked' : ''}> Notify me when someone is blocked</label>
     </div>`;
   drawer.querySelector('.close').onclick = () => toggleRoster(false);
   drawer.querySelectorAll('li[data-id]').forEach((li) => (li.onclick = () => sim.select(li.dataset.id)));
   drawer.querySelector('.demo').onchange = (e) => { setDemo(e.target.checked); toast(e.target.checked ? 'Say hi to the demo crew 👋' : 'Back to your real agents'); };
+  drawer.querySelector('.npcs').onchange = (e) => localStorage.setItem('npcs', e.target.checked ? '1' : '0');
   drawer.querySelector('.notify').onchange = async (e) => {
     if (e.target.checked && 'Notification' in window && Notification.permission !== 'granted') {
       const p = await Notification.requestPermission();

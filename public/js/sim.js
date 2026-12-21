@@ -53,7 +53,7 @@ export class Actor {
       this.pose = this.spot ? this.spot.pose || 'stand' : 'stand';
       if (this.spot && this.spot.face) this.facing = this.spot.face;
     }
-    const target = this.leaving ? 0 : 1;
+    const target = this.leaving && !this.path.length ? 0 : 1;
     this.alpha += Math.sign(target - this.alpha) * Math.min(Math.abs(target - this.alpha), dt * 2.5);
   }
 }
@@ -241,7 +241,10 @@ function drawActor(ctx, a, now) {
     o.mood = a.data.status === 'blocked' ? 'sad' : null;
     if (a.arrived && a.spot && ['coffee', 'drink'].includes(a.spot.act)) o.prop = 'coffee';
     if (a.arrived && a.spot && a.spot.act === 'review') o.prop = null;
-  } else Object.assign(o, a.drawOpts || {});
+  } else if (a.drawOpts) {
+    if (a.drawOpts.prop) o.prop = a.drawOpts.prop;
+    if (a.drawOpts.pose && !a.path.length) o.pose = a.drawOpts.pose;
+  }
   switch (a.render) {
     case 'cat': drawCat(ctx, sx, sy, o); break;
     case 'duck': drawDuck(ctx, sx, sy, o); break;
@@ -277,7 +280,7 @@ function layoutTags(ctx, list, k) {
 }
 
 function drawTag(ctx, a, k, now) {
-  if (a.alpha < 0.05) return;
+  if (a.alpha < 0.05 || a.hideTag) return;
   const [sx] = iso(a.x, a.y);
   const sy = a.tagY ?? iso(a.x, a.y)[1] - headY(a);
   ctx.save();
