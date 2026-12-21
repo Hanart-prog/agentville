@@ -739,10 +739,14 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`\n  🏢  Agent Office is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
-  if (!ACTIONS) console.log('  read-only mode: attach, hire and layout saving are off\n');
-});
+if (require.main === module) {
+  server.listen(PORT, '127.0.0.1', () => {
+    console.log(`\n  🏢  Agentville is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
+    if (!ACTIONS) console.log('  read-only mode: attach, hire and layout saving are off\n');
+  });
+}
+
+module.exports = { parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)
