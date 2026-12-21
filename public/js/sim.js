@@ -116,6 +116,7 @@ function retarget(a) {
 export function retargetAll() { for (const a of sim.actors.values()) if (a.kind === 'agent' && !a.leaving) { if (a.desk && !app.office.nav.spots.some((s) => s.key === a.desk)) a.desk = null; release(a); retarget(a); } }
 
 // ---------------------------------------------------------------- sync with server
+let firstSync = true;
 function sync(state) {
   sim.mode = state.mode;
   sim.agents = state.agents;
@@ -127,9 +128,16 @@ function sync(state) {
       a = new Actor(ag.id, { data: ag });
       a.look = lookFor(ag.key || ag.name, ag.look);
       sim.actors.set(ag.id, a);
-      a.say(pick(SAYINGS.hello), 4000);
-      sim.log('👋', `${ag.name} (${ag.kindLabel}) walked in`);
       retarget(a);
+      if (firstSync) {
+        // already here when the page opened: skip the walk from the door
+        const end = a.path[a.path.length - 1];
+        if (end) { a.x = end.x + 0.5; a.y = end.y + 0.5; a.path = []; }
+        a.alpha = 1;
+      } else {
+        a.say(pick(SAYINGS.hello), 4000);
+        sim.log('👋', `${ag.name} (${ag.kindLabel}) walked in`);
+      }
       continue;
     }
     const prev = a.data.status;
@@ -149,6 +157,7 @@ function sync(state) {
     a.goTo(ENTRY.x, ENTRY.y);
     if (sim.selected === a.id) sim.select(null);
   }
+  firstSync = false;
   sim.emit('agents', sim.agents);
 }
 
@@ -163,13 +172,17 @@ export function setDemo(on) {
   sim.demo = on;
   for (const a of sim.actors.values()) if (a.kind === 'agent') { release(a); sim.actors.delete(a.id); }
   sim.agents = []; sim.select(null);
+  firstSync = true;
   poll();
 }
 sim.select = (id) => { sim.selected = id; sim.emit('select', id ? sim.agent(id) : null); };
 sim.focus = (id) => {
   const a = sim.actors.get(id); if (!a) return;
   const [wx, wy] = iso(a.x, a.y);
-  app.camTarget = { x: wx, y: wy - 20, zoom: Math.max(app.cam.zoom, 1.3) };
+  const zoom = Math.max(app.cam.zoom, 1.3);
+  // keep the agent clear of the inspector panel on the right
+  const shift = app.w > 900 ? 190 / zoom : 0;
+  app.camTarget = { x: wx + shift, y: wy - 20, zoom };
 };
 
 // ---------------------------------------------------------------- per-frame
@@ -210,7 +223,9 @@ function update(dt, env) {
   env.overlays.push((ctx) => {
     const k = Math.max(0.85, 1 / z) * 0.95;
     const list = [...sim.actors.values()].sort((p, q) => (p.x + p.y) - (q.x + q.y));
-    for (const a of list) drawTag(ctx, a, k, now);
+    layoutTags(ctx, list, k);
+    for (const a of list) if (sim.selected !== a.id) drawTag(ctx, a, k, now);
+    for (const a of list) if (sim.selected === a.id) drawTag(ctx, a, k, now);
     for (const a of list) if (a.bubble && now < a.bubble.until) drawBubble(ctx, a, k, now);
   });
 }
@@ -242,10 +257,29 @@ function drawActor(ctx, a, now) {
 
 function headY(a) { return a.render === 'cat' || a.render === 'roomba' ? 26 : a.render === 'duck' ? 46 : a.render === 'yeti' ? 62 : a.pose === 'sit' || a.pose === 'nap' ? 45 : 52; }
 
+// Nudge name tags upward so neighbours at adjacent desks stay readable.
+function layoutTags(ctx, list, k) {
+  ctx.font = '600 11px ui-rounded, system-ui, sans-serif';
+  const placed = [];
+  for (const a of [...list].reverse()) {
+    const [sx, sy0] = iso(a.x, a.y);
+    const name = a.kind === 'agent' ? a.data.name : a.name;
+    const w = (ctx.measureText(name).width + 22) * k, h = 17 * k;
+    let y = sy0 - headY(a);
+    for (let guard = 0; guard < 8; guard++) {
+      const hit = placed.find((r) => Math.abs(r.x - sx) < (r.w + w) / 2 + 2 && Math.abs(r.y - y) < h + 1);
+      if (!hit) break;
+      y = hit.y - h - 2;
+    }
+    placed.push({ x: sx, y, w });
+    a.tagY = y;
+  }
+}
+
 function drawTag(ctx, a, k, now) {
   if (a.alpha < 0.05) return;
-  const [sx, sy0] = iso(a.x, a.y);
-  const sy = sy0 - headY(a);
+  const [sx] = iso(a.x, a.y);
+  const sy = a.tagY ?? iso(a.x, a.y)[1] - headY(a);
   ctx.save();
   ctx.globalAlpha = a.alpha;
   ctx.translate(sx, sy); ctx.scale(k, k);
@@ -283,7 +317,7 @@ function wrap(ctx, text, max) {
 function drawBubble(ctx, a, k, now) {
   const b = a.bubble;
   const [sx, sy0] = iso(a.x, a.y);
-  const sy = sy0 - headY(a) - 22 - (a.kind === 'agent' && a.data.status === 'blocked' ? 18 : 0);
+  const sy = (a.tagY ?? sy0 - headY(a)) - 22 - (a.kind === 'agent' && a.data.status === 'blocked' ? 18 : 0);
   const fadeIn = Math.min(1, (now - b.born) / 180), fadeOut = Math.min(1, (b.until - now) / 300);
   ctx.save();
   ctx.globalAlpha = Math.min(fadeIn, fadeOut) * a.alpha;
