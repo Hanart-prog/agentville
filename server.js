@@ -971,7 +971,13 @@ function openBrowser() {
   execFile(cmd, [url], () => {});
 }
 
-if (require.main === module && flag('--install-autostart')) installAutostart().then(() => process.exit(0));
+// npx runs from a cache npm may clear, so anything that saves our path needs a real install
+const FROM_NPX = /[\\/]_npx[\\/]/.test(__dirname);
+if (require.main === module && FROM_NPX && (flag('--install-autostart') || flag('--install-hooks'))) {
+  console.error('That saves the path to Agentville, but npx runs it from a temporary cache.\nInstall it first:  npm install -g agentville-office   then run  agentville ' + process.argv.slice(2).join(' '));
+  process.exit(1);
+}
+else if (require.main === module && flag('--install-autostart')) installAutostart().then(() => process.exit(0));
 else if (require.main === module && flag('--uninstall-autostart')) uninstallAutostart().then(() => process.exit(0));
 else if (require.main === module && flag('--install-hooks')) { installHooks(); process.exit(0); }
 else if (require.main === module && flag('--uninstall-hooks')) { uninstallHooks(); process.exit(0); }

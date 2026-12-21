@@ -23,10 +23,16 @@ straight into their terminal.
 ## Quick start
 
 ```bash
+npx agentville-office          # your real agents
+npx agentville-office --demo   # a synthetic crew, to look around
+```
+
+Or from source:
+
+```bash
 git clone https://github.com/Hanart-prog/agentville.git
 cd agentville
-node server.js          # your real agents
-node server.js --demo   # a synthetic crew, to look around
+node server.js
 ```
 
 Open **http://127.0.0.1:4800** (it opens automatically).
@@ -34,7 +40,7 @@ Open **http://127.0.0.1:4800** (it opens automatically).
 Want it always on? Install the `agentville` command and let it start at login:
 
 ```bash
-npm link                            # adds the `agentville` command
+npm install -g agentville-office    # adds the `agentville` command (or `npm link` in a clone)
 agentville --install-autostart      # runs in the background, starts at login (macOS)
 agentville                          # opens the office (or starts it)
 agentville --uninstall-autostart    # undo
@@ -75,8 +81,8 @@ transcript, which is usually right within a few seconds. For exact, instant stat
 install the hooks:
 
 ```bash
-node server.js --install-hooks     # backs up ~/.claude/settings.json first
-node server.js --uninstall-hooks   # removes only Agentville's entries
+agentville --install-hooks         # backs up ~/.claude/settings.json first
+agentville --uninstall-hooks       # removes only Agentville's entries
 ```
 
 Each hook is a tiny script that writes the session's latest event (permission

@@ -1,10 +1,35 @@
 {
-  "name": "agentville",
+  "name": "agentville-office",
   "version": "0.1.0",
-  "description": "A living office floor for your AI coding agents",
+  "description": "A living office floor for your AI coding agents (Claude Code, Codex, Gemini, Aider)",
+  "keywords": [
+    "claude-code",
+    "codex",
+    "ai-agents",
+    "agents",
+    "dashboard",
+    "office",
+    "isometric",
+    "terminal"
+  ],
+  "homepage": "https://github.com/Hanart-prog/agentville#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hanart-prog/agentville.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Hanart-prog/agentville/issues"
+  },
   "bin": {
     "agentville": "server.js"
   },
+  "files": [
+    "server.js",
+    "bin/",
+    "public/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "start": "node server.js",
     "demo": "node server.js --demo",
