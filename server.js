@@ -437,6 +437,22 @@ function hookState(sessionId) {
     return rec && rec.last ? rec : null;
   } catch { return null; }
 }
+// a fresh session has no transcript yet: find its hook record by folder instead
+function hookStateByCwd(cwd, ageSec) {
+  if (!cwd) return null;
+  const since = Date.now() - (ageSec + 5) * 1000;
+  let best = null;
+  try {
+    for (const n of fs.readdirSync(SESSIONS_DIR)) {
+      if (!n.endsWith('.json')) continue;
+      try {
+        const rec = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, n), 'utf8'));
+        if (rec && rec.last && rec.cwd === cwd && rec.last.at >= since && (!best || rec.last.at > best.last.at)) best = rec;
+      } catch { }
+    }
+  } catch { }
+  return best;
+}
 function hooksInstalled() {
   const st = readJSON(CLAUDE_SETTINGS, {});
   return JSON.stringify(st.hooks || {}).includes(HOOK_MARK);
@@ -571,7 +587,7 @@ async function buildState() {
       else if (tr.pending.name === 'ExitPlanMode') blocked = 'Waiting for you to approve a plan';
       else if (since > 6 && !toolRunning && !LONG_TOOLS.has(tr.pending.name) && cpuDelta < 0.04) blocked = `Probably waiting for your permission: ${tr.pending.text}`;
     }
-    const hook = a.kind === 'claude' && tr ? hookState(tr.sessionId) : null;
+    const hook = a.kind !== 'claude' ? null : tr ? hookState(tr.sessionId) : hookStateByCwd(a.cwd, a.age || 0);
     const verdict = hook ? hookVerdict(hook) : null;
     if (verdict) blocked = verdict.blocked || null; // hooks are exact: they replace the guess
     if (sb && sb.blockers) blocked = blocked || sb.blockers;
@@ -580,11 +596,11 @@ async function buildState() {
     const prOpen = pr && pr.state === 'OPEN';
     const readyInferred = git && !prOpen && git.ahead > 0 && git.dirty === 0 && branch && branch !== git.base;
     if (blocked) { status = 'blocked'; why = blocked; }
-    else if (verdict ? verdict.working : ((tr && tr.turn === 'running' && (busy || (trIdle !== null && trIdle < 120))) || (!tr && busy) || (sb && !sb.done && busy))) { status = 'working'; why = 'Turn in progress'; }
+    else if (verdict ? verdict.working : ((tr && tr.turn === 'running' && (busy || (trIdle !== null && trIdle < 120))) || (!tr && busy && a.kind !== 'claude') || (sb && !sb.done && busy))) { status = 'working'; why = 'Turn in progress'; }
     else if ((sb && sb.ready_for_pr) || prOpen || readyInferred) {
       status = 'review';
       why = prOpen ? `PR #${pr.number} is open${pr.reviewDecision ? ' · ' + pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : ''}` : sb && sb.ready_for_pr ? 'Reported ready for PR' : `${git.ahead} commit(s) ahead of ${git.base}, clean tree`;
-    } else { status = 'idle'; why = dormant ? `${KIND_LABEL[a.kind]} is open in ${hostApp(procs, a.pid).name} with no active session` : tr && tr.turn === 'done' ? 'Finished the turn — waiting for you' : 'Quiet'; }
+    } else { status = 'idle'; why = dormant ? `${KIND_LABEL[a.kind]} is open in ${hostApp(procs, a.pid).name} with no active session` : tr && tr.turn === 'done' ? 'Finished the turn — waiting for you' : !tr && a.kind === 'claude' ? 'Ready for its first task' : 'Quiet'; }
 
     const key = `${a.kind}:${a.cwd}#${tr ? tr.sessionId : a.tty || 'pid' + a.pid}`;
     return {
