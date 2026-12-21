@@ -13,6 +13,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - name: Install tmux (Linux)
+        if: runner.os == 'Linux'
+        run: command -v tmux || (sudo apt-get update && sudo apt-get install -y tmux)
       - run: npm test
         env:
           AGENTVILLE_AUTOSTART_TEST: '1'
+          AGENTVILLE_TMUX_TEST: ${{ runner.os == 'Linux' && '1' || '0' }}
