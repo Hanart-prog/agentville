@@ -584,6 +584,7 @@ async function buildState() {
       exact: !!verdict,
       dormant,
       transcript: a.transcriptFile ? path.basename(a.transcriptFile) : null,
+      sessionId: tr ? tr.sessionId : null,
     };
   }));
 
@@ -657,6 +658,26 @@ function demoState() {
 function asString(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 function shQuote(s) { return "'" + String(s).replace(/'/g, `'\\''`) + "'"; }
 
+const EDITORS = {
+  'Visual Studio Code': { scheme: 'vscode', storage: 'Code' },
+  'Visual Studio Code - Insiders': { scheme: 'vscode-insiders', storage: 'Code - Insiders' },
+  Cursor: { scheme: 'cursor', storage: 'Cursor' },
+  Windsurf: { scheme: 'windsurf', storage: 'Windsurf' },
+  VSCodium: { scheme: 'vscodium', storage: 'VSCodium' },
+};
+// Which open editor window contains this folder? (from the editor's own window state)
+function editorWindowFor(storageName, cwd) {
+  if (!cwd) return null;
+  const st = readJSON(path.join(HOME, 'Library', 'Application Support', storageName, 'User', 'globalStorage', 'storage.json'), null);
+  const ws = st && st.windowsState;
+  if (!ws) return null;
+  const folders = [ws.lastActiveWindow, ...(ws.openedWindows || [])].filter((w) => w && w.folder && w.folder.startsWith('file://'))
+    .map((w) => decodeURIComponent(w.folder.slice(7)));
+  const hits = folders.filter((f) => cwd === f || cwd.startsWith(f.endsWith('/') ? f : f + '/'));
+  hits.sort((x, y) => y.length - x.length);
+  return hits[0] || null;
+}
+
 async function attach(agent) {
   if (process.platform !== 'darwin') return { ok: false, message: 'Attach is only implemented for macOS right now.' };
   const tty = agent.tty && /^ttys?\d+$/.test(agent.tty) ? '/dev/' + agent.tty : null;
@@ -710,10 +731,21 @@ return "missing"`]);
   // Editors and other terminals: bring the host app to the front.
   const procs = await listProcesses();
   const h = hostApp(procs, agent.pid);
+  const editor = EDITORS[h.name];
+  if (h.bundle && editor) {
+    // Focus the editor window that has the agent's folder open, then open the exact session.
+    const folder = editorWindowFor(editor.storage, agent.cwd);
+    await run('open', folder ? ['-a', h.bundle, folder] : ['-a', h.bundle]);
+    if (agent.kind === 'claude' && agent.sessionId && /^[\w-]+$/.test(agent.sessionId)) {
+      await sleep(folder ? 400 : 150);
+      await run('open', [`${editor.scheme}://anthropic.claude-code/open?session=${agent.sessionId}`]);
+      return { ok: true, message: `Opened ${agent.name}'s conversation in ${h.name}${folder ? ' (' + path.basename(folder) + ')' : ''}.` };
+    }
+    return { ok: true, message: `Brought ${h.name} to the front${folder ? ' on ' + path.basename(folder) : ''} — ${agent.name} is in the ${agent.kindLabel} panel.` };
+  }
   if (h.bundle) {
     await run('open', ['-a', h.bundle]);
-    const where = /Code|Cursor|Windsurf/.test(h.name) ? `the ${agent.kindLabel} panel in ${h.name}` : h.name;
-    return { ok: true, message: `Brought ${h.name} to the front — ${agent.name} lives in ${where} (${agent.cwd}).` };
+    return { ok: true, message: `Brought ${h.name} to the front — that's where ${agent.name} is running.` };
   }
   return { ok: false, message: `${agent.name} isn't attached to a terminal window I can open (host: ${host}).` };
 }
@@ -872,7 +904,7 @@ else if (require.main === module) {
   });
 }
 
-module.exports = { hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)
