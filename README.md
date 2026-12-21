@@ -165,6 +165,13 @@ node server.js [--port 4800] [--demo] [--no-actions]
   status, give each agent its own git worktree:
   `git worktree add ../my-app-pete -b pete/feature`.
 
+## Security
+
+Agentville only listens on `127.0.0.1`, needs a secret token for every action,
+refuses other sites (including framing and DNS rebinding), and reads `git` in
+untrusted repos safely. See [SECURITY.md](SECURITY.md), which also explains how
+to report a vulnerability privately.
+
 ## License
 
 MIT

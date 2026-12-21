@@ -28,6 +28,7 @@
     "bin/",
     "public/",
     "README.md",
+    "SECURITY.md",
     "LICENSE"
   ],
   "scripts": {
