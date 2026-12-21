@@ -140,8 +140,8 @@ node server.js [--port 4800] [--demo] [--no-actions]
   Privacy & Security › Automation.
 - Agents in editor extensions (VS Code, Cursor) can't be focused down to the exact
   panel, so Attach brings the editor to the front.
-- **3D mode** loads three.js from jsDelivr the first time you switch to it. The
-  rest of Agentville works offline.
+- **3D mode** uses [three.js](https://threejs.org) (MIT), bundled in
+  `public/vendor/three`, so everything works offline.
 - Two agents in the same folder are told apart by their transcripts. For clean
   status, give each agent its own git worktree:
   `git worktree add ../my-app-pete -b pete/feature`.

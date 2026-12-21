@@ -1,5 +1,5 @@
 // Real 3D view: the same office, furniture and agents in WebGL, orbit-able.
-// three.js is loaded from a CDN the first time you switch to 3D (press 3).
+// three.js (vendored in /vendor/three) is loaded the first time you switch to 3D (press 3).
 import { app } from './main.js';
 import { sim, STATUS } from './sim.js';
 import { button } from './roster.js';
@@ -69,7 +69,7 @@ async function load() {
   } catch (e) {
     console.error(e);
     THREE = null;
-    toast('3D needs an internet connection the first time (it loads three.js)', 'warn', 6000);
+    toast('Could not load the 3D engine (see the browser console)', 'warn', 6000);
     return false;
   }
   unitBox = new THREE.BoxGeometry(1, 1, 1);
