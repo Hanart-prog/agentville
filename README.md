@@ -1,0 +1,113 @@
+# 🏢 Agentville
+
+**A living office for your AI coding agents.** Stop staring at a wall of terminals.
+Every Claude Code, Codex, Gemini or Aider session you have running becomes a
+coworker on an isometric office floor. They sit at their desks while they work, walk
+to the review room when a PR is ready, and wander off to the lounge, the pool table
+or the bar when they're done.
+
+Click anyone to see what they're working on, what they're doing right now, which
+branch they're on and whether they're blocked on you, then hit **Attach** to jump
+straight into their terminal.
+
+## Quick start
+
+```bash
+git clone https://github.com/Hanart-prog/agentville.git
+cd agentville
+node server.js          # your real agents
+node server.js --demo   # a synthetic crew, to look around
+```
+
+Open **http://127.0.0.1:4800**. Node 18+ is all you need: no install, no build
+step, no dependencies, no telemetry. The server only listens on `127.0.0.1`.
+
+## How it finds your agents
+
+Agentville does not need you to change how you run your agents. Every couple of
+seconds it:
+
+1. Lists processes (`ps`) and picks out `claude`, `codex`, `gemini`, `aider`,
+   `opencode`, `goose`, `amp`, `cursor-agent` and friends. That covers agents in
+   Terminal, iTerm2, tmux, VS Code, Cursor and others.
+2. Finds each agent's working folder (`lsof`) and reads its git state: branch,
+   uncommitted files, commits ahead of the default branch, last commit.
+3. Reads the agent's own transcript to learn what it is working on:
+   - Claude Code: `~/.claude/projects/<folder>/<session>.jsonl`
+   - Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
+4. If `gh` is installed and logged in, checks for an open pull request on the branch.
+
+Everything stays on your machine.
+
+### What each status means
+
+| Status | Where they go | How it's decided |
+|---|---|---|
+| 💻 **Working** | Main workspace, at a desk | A turn is in progress, or the process is busy |
+| 🙋 **Needs you** | Stays at their desk with a red **!** | Waiting for tool approval, asking you a question, or waiting on plan approval |
+| 🔍 **Ready for review** | Review & security room | Open PR on the branch, or committed work ahead of `main` with a clean tree |
+| ☕ **Chilling** | Lounge, rec room or bar | Finished the turn and waiting for your next message |
+
+### Optional: let agents report their own status
+
+Agents can also write an `AGENT_STATUS.md` (or `OUTBOX.md`) in their folder ending
+with a `STATUS` block. It overrides what Agentville infers:
+
+```text
+STATUS
+branch: feat/checkout-v2
+ready_for_pr: true
+decision_needed: none
+done: false
+blockers: none
+task: Rebuild the checkout flow with Stripe Elements
+next: Add coupon tests
+```
+
+Run `node server.js --protocol` to print instructions you can paste into a
+`CLAUDE.md` or `AGENTS.md`.
+
+## Things to do in the office
+
+| | |
+|---|---|
+| **Click an agent** | Inspector with task, current action, last message, branch, PR, folder and uptime |
+| **⌨️ Attach** | Focuses the exact Terminal or iTerm2 tab, attaches to tmux, or brings VS Code / Cursor to the front |
+| **🙋 Needs you** (`N`) | Jumps to the next agent waiting on you; optional desktop notifications |
+| **👥 Roster** (`R`) | Everyone at a glance, sorted by urgency |
+| **🎨 Themes** (`T`) | HQ Daylight, Tokyo Night, Swiss Alps, Tropical Sunset, Orbital Station, Rainy London |
+| **🛠 Edit office** (`E`) | Place, drag, rotate (`R`), duplicate (`D`) and delete furniture: pool tables, foosball, bar counters, arcade cabinets, nap pods, fish tanks… |
+| **➕ Hire** | Opens a new Terminal window and starts an agent in the folder you pick |
+| **🎨 Customize** | Rename agents and pick their hair, outfit and accessories |
+| **Visitors** (`V`) | The pizza guy, the janitor, IT, a rubber duck consultant, Mochi the cat and theme guests drop by to comment on your agents' work |
+
+Drag to pan, scroll to zoom, `C` to recenter, `Esc` to close things.
+
+## Where your stuff is saved
+
+`~/.agent-office/` holds `layout.json` (your furniture) and `prefs.json` (theme,
+agent names and looks). Delete either to reset.
+
+## Options
+
+```text
+node server.js [--port 4800] [--demo] [--no-actions]
+  --demo        synthetic crew instead of your real agents
+  --no-actions  read-only: no attach, hire or saving
+  --protocol    print the optional STATUS block instructions
+```
+
+## Notes
+
+- **Attach on macOS** uses AppleScript. The first time, macOS asks whether your
+  terminal (or Node) may control Terminal or iTerm2. Allow it in System Settings ›
+  Privacy & Security › Automation.
+- Agents in editor extensions (VS Code, Cursor) can't be focused down to the exact
+  panel, so Attach brings the editor to the front.
+- Two agents in the same folder are told apart by their transcripts. For clean
+  status, give each agent its own git worktree:
+  `git worktree add ../my-app-pete -b pete/feature`.
+
+## License
+
+MIT
