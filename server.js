@@ -210,24 +210,27 @@ function descendants(procs, pid) {
 
 // ---------------------------------------------------------------- git + PR facts
 const gitCache = new Map();
+// Agents run in repos you may not trust. A repo's own config can make `git status`
+// run a program (core.fsmonitor), so switch that off and never take index locks.
+function git(args, cwd) { return run('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', ...args], { cwd }); }
 async function gitFacts(cwd) {
   const hit = gitCache.get(cwd);
   if (hit && Date.now() - hit.at < 6000) return hit.v;
   let v = null;
-  const top = await run('git', ['rev-parse', '--show-toplevel'], { cwd });
+  const top = await git(['rev-parse', '--show-toplevel'], cwd);
   if (top.ok) {
     const root = top.out.trim();
     const [br, st, last, def] = await Promise.all([
-      run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd }),
-      run('git', ['status', '--porcelain'], { cwd }),
-      run('git', ['log', '-1', '--format=%s%x09%cr'], { cwd }),
-      run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd }),
+      git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd),
+      git(['status', '--porcelain'], cwd),
+      git(['log', '-1', '--format=%s%x09%cr'], cwd),
+      git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd),
     ]);
     const branch = br.out.trim() || null;
     const base = def.ok ? def.out.trim() : null;
     let ahead = 0;
     if (base && branch && `origin/${branch}` !== base) {
-      const a = await run('git', ['rev-list', '--count', `${base}..HEAD`], { cwd });
+      const a = await git(['rev-list', '--count', `${base}..HEAD`], cwd);
       ahead = Number(a.out.trim()) || 0;
     }
     const [subject, when] = last.out.trim().split('\t');
@@ -842,7 +845,7 @@ async function newTerminal(dir, command) {
   if (IS_WIN) {
     // Windows Terminal if it's there, otherwise a classic console window
     const wt = await which('wt.exe');
-    const args = wt ? ['-NoProfile', '-Command', `Start-Process wt.exe -ArgumentList ${psQuote(`-d "${dir}" cmd /k ${command}`)}`]
+    const args = wt ? ['-NoProfile', '-Command', `Start-Process wt.exe -ArgumentList ${psQuote(`-d "${dir.replace(/;/g, '\\;')}" cmd /k ${command.replace(/;/g, '\\;')}`)}`]
       : ['-NoProfile', '-Command', `Start-Process cmd.exe -WorkingDirectory ${psQuote(dir)} -ArgumentList ${psQuote('/k ' + command)}`];
     const r = await run('powershell.exe', args);
     return r.ok ? (wt ? 'Windows Terminal' : 'a console window') : null;
@@ -1016,8 +1019,29 @@ async function hire({ dir, kind }) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 
-function send(res, code, body, type = 'application/json') {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+// Saved data comes from the page; keep only what the app understands.
+function cleanLook(look) {
+  const out = {};
+  for (const k of ['skin', 'hair', 'style', 'shirt', 'pants', 'acc']) {
+    const v = look[k];
+    if (typeof v === 'string' && /^[#\w -]{1,24}$/.test(v)) out[k] = v;
+  }
+  return out;
+}
+function cleanLayout(layout) {
+  if (!layout || !Array.isArray(layout.items) || layout.items.length > 1000) return null;
+  const items = [];
+  for (const f of layout.items) {
+    if (!f || typeof f.type !== 'string' || !/^\w{1,30}$/.test(f.type)) continue;
+    const x = Number(f.x), y = Number(f.y), r = Number(f.r || 0);
+    if (![x, y, r].every(Number.isFinite) || x < -5 || y < -5 || x > 100 || y > 100) continue;
+    items.push({ id: String(f.id || '').slice(0, 20) || 'f' + items.length, type: f.type, x: Math.round(x), y: Math.round(y), r: ((Math.round(r) % 4) + 4) % 4 });
+  }
+  return { version: 1, items };
+}
+const BASE_HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Resource-Policy': 'same-origin' };
+function send(res, code, body, type = 'application/json', extra = {}) {
+  res.writeHead(code, { 'Content-Type': type, ...BASE_HEADERS, ...extra });
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 function readBody(req) {
@@ -1041,12 +1065,14 @@ const server = http.createServer(async (req, res) => {
       const isDemo = DEMO || body.demo;
       if (url.pathname === '/api/layout') {
         if (!ACTIONS) return send(res, 403, { error: 'read-only' });
-        writeJSON(LAYOUT_FILE, body.layout); return send(res, 200, { ok: true });
+        const layout = cleanLayout(body.layout);
+        if (!layout) return send(res, 400, { ok: false, message: 'Bad layout.' });
+        writeJSON(LAYOUT_FILE, layout); return send(res, 200, { ok: true });
       }
       if (url.pathname === '/api/prefs') {
         if (typeof body.theme === 'string') prefs.theme = body.theme.slice(0, 40);
-        if (body.key && typeof body.name === 'string' && body.name.trim()) prefs.names[body.key] = body.name.trim().slice(0, 24);
-        if (body.key && body.look && typeof body.look === 'object') prefs.looks[body.key] = body.look;
+        if (typeof body.key === 'string' && body.key.length <= 600 && typeof body.name === 'string' && body.name.trim()) prefs.names[body.key] = body.name.trim().slice(0, 24);
+        if (typeof body.key === 'string' && body.key.length <= 600 && body.look && typeof body.look === 'object') prefs.looks[body.key] = cleanLook(body.look);
         if (body.key && body.look === null) delete prefs.looks[body.key];
         if (body.npcs !== undefined) prefs.npcs = !!body.npcs;
         savePrefs(); lastState = null; return send(res, 200, { ok: true });
@@ -1088,7 +1114,14 @@ const server = http.createServer(async (req, res) => {
     if (!file.startsWith(PUBLIC + path.sep)) return send(res, 403, 'no', 'text/plain');
     let data;
     try { data = await fsp.readFile(file); } catch { return send(res, 404, 'not found', 'text/plain'); }
-    if (p === '/index.html') data = Buffer.from(data.toString('utf8').replace('__OFFICE_TOKEN__', TOKEN));
+    if (p === '/index.html') {
+      // only our own scripts run: the two inline ones carry a fresh nonce, nothing can frame the page
+      const nonce = crypto.randomBytes(16).toString('base64');
+      data = Buffer.from(data.toString('utf8').replace('__OFFICE_TOKEN__', TOKEN).replace(/<script(?=[ >])/g, `<script nonce="${nonce}"`));
+      const csp = [`default-src 'self'`, `script-src 'self' 'nonce-${nonce}'`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: blob:`,
+        `connect-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`].join('; ');
+      return send(res, 200, data, MIME['.html'], { 'Content-Security-Policy': csp });
+    }
     return send(res, 200, data, MIME[path.extname(file)] || 'application/octet-stream');
   } catch (e) {
     console.error(e);
@@ -1214,7 +1247,7 @@ else if (require.main === module) {
   });
 }
 
-module.exports = { fileUrlToPath, parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { gitFacts, cleanLook, cleanLayout, fileUrlToPath, parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)

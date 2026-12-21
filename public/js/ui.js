@@ -82,7 +82,7 @@ export function renderInspector(a) {
       ${g.dirty !== undefined ? row('Uncommitted', g.dirty ? `${g.dirty} file${g.dirty > 1 ? 's' : ''}` : 'clean') : ''}
       ${g.ahead ? row('Ahead', `${g.ahead} commit${g.ahead > 1 ? 's' : ''} vs ${esc(g.base)}`) : ''}
       ${g.lastCommit ? row('Last commit', `${esc(g.lastCommit.subject)} <span class="muted">· ${esc(g.lastCommit.when)}</span>`) : ''}
-      ${pr ? row('Pull request', `<a href="${esc(pr.url)}" target="_blank" rel="noopener">#${pr.number}</a> ${esc(pr.title)} <span class="chip">${esc((pr.isDraft ? 'draft' : pr.state || '').toLowerCase())}</span>${pr.reviewDecision ? ` <span class="chip">${esc(pr.reviewDecision.toLowerCase().replace(/_/g, ' '))}</span>` : ''}`) : ''}
+      ${pr ? row('Pull request', `${/^https:\/\//.test(pr.url || '') ? `<a href="${esc(pr.url)}" target="_blank" rel="noopener noreferrer">#${esc(pr.number)}</a>` : `#${esc(pr.number)}`} ${esc(pr.title)} <span class="chip">${esc((pr.isDraft ? 'draft' : pr.state || '').toLowerCase())}</span>${pr.reviewDecision ? ` <span class="chip">${esc(pr.reviewDecision.toLowerCase().replace(/_/g, ' '))}</span>` : ''}`) : ''}
       ${pr && pr.checks ? row('Checks', checksHTML(pr.checks)) : ''}
     </section>
     ${pr && pr.reviews && pr.reviews.length ? `<section><h4>Review comments</h4>${pr.reviews.map((r) => `<div class="review ${esc((r.state || '').toLowerCase())}"><b>${esc(r.author || 'reviewer')}</b> <span class="chip">${esc((r.state || '').toLowerCase().replace(/_/g, ' '))}</span>${r.body ? `<p>${esc(r.body)}</p>` : ''}</div>`).join('')}</section>` : ''}
