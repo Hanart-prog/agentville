@@ -51,6 +51,7 @@ function run(cmd, args, { cwd, timeout = 4000 } = {}) {
   });
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function readText(file) { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } }
 function readJSON(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
@@ -1164,7 +1165,11 @@ async function uninstallAutostart() {
   }
   if (IS_WIN) {
     try { fs.unlinkSync(STARTUP_VBS); } catch { console.log('  auto-start was not installed'); return; }
-    // stop the background server: whatever is listening on our port
+    // stop the background server: the pid it wrote, else a node process listening on our port
+    const pidFile = path.join(STATE_DIR, `server-${PORT}.pid`);
+    const pid = Number(readText(pidFile));
+    if (pid) await run('powershell.exe', ['-NoProfile', '-Command', `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq 'node') { Stop-Process -Id ${pid} -Force; $p.WaitForExit(5000) | Out-Null }`]);
+    try { fs.unlinkSync(pidFile); } catch { }
     await run('powershell.exe', ['-NoProfile', '-Command', `Get-NetTCPConnection -LocalPort ${PORT} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue; if ($p -and $p.ProcessName -eq 'node') { Stop-Process -Id $p.Id -Force } }`]);
     console.log('  ✓ auto-start removed and the background server stopped');
     return;
@@ -1202,6 +1207,8 @@ else if (require.main === module) {
   });
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`\n  🏢  Agentville is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
+    // so --uninstall-autostart can stop exactly this process
+    try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(path.join(STATE_DIR, `server-${PORT}.pid`), String(process.pid)); } catch { }
     if (!ACTIONS) console.log('  read-only mode: attach, hire and layout saving are off\n');
     openBrowser();
   });

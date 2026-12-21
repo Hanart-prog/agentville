@@ -37,8 +37,11 @@ test('start at login installs and uninstalls', { skip: !enabled && 'set AGENTVIL
   assert.strictEqual(un.status, 0, un.stderr);
   assert.match(un.stdout, /removed/);
   if (process.platform === 'win32') {
-    await sleep(1500);
-    let up = true; try { await fetch(`http://127.0.0.1:${port}/api/config`); } catch { up = false; }
+    let up = true;
+    for (let i = 0; i < 20 && up; i++) {
+      await sleep(500);
+      try { await fetch(`http://127.0.0.1:${port}/api/config`, { headers: { Connection: 'close' } }); } catch { up = false; }
+    }
     assert.strictEqual(up, false, 'background server stopped');
   }
 });
