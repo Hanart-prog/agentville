@@ -80,6 +80,7 @@ const LAYOUT_FILE = path.join(STATE_DIR, 'layout.json');
 let prefs = readJSON(PREFS_FILE, {});
 prefs.names = prefs.names || {};
 prefs.looks = prefs.looks || {};
+prefs.aliases = prefs.aliases || {};
 function savePrefs() { try { writeJSON(PREFS_FILE, prefs); } catch (e) { console.error('prefs save failed', e.message); } }
 
 const NAME_POOL = ['Pete', 'Maya', 'Jonah', 'Priya', 'Leo', 'Sofia', 'Kai', 'Zara', 'Omar', 'Nina', 'Theo', 'Ivy',
@@ -602,7 +603,7 @@ async function buildState() {
       why = prOpen ? `PR #${pr.number} is open${pr.reviewDecision ? ' · ' + pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : ''}` : sb && sb.ready_for_pr ? 'Reported ready for PR' : `${git.ahead} commit(s) ahead of ${git.base}, clean tree`;
     } else { status = 'idle'; why = dormant ? `${KIND_LABEL[a.kind]} is open in ${hostApp(procs, a.pid).name} with no active session` : tr && tr.turn === 'done' ? 'Finished the turn — waiting for you' : !tr && a.kind === 'claude' ? 'Ready for its first task' : 'Quiet'; }
 
-    const key = `${a.kind}:${a.cwd}#${tr ? tr.sessionId : a.tty || 'pid' + a.pid}`;
+    const key = stableKey(a, `${a.kind}:${a.cwd}#${tr ? tr.sessionId : a.tty || 'pid' + a.pid}`);
     return {
       id: String(a.pid), key, pid: a.pid, kind: a.kind, kindLabel: KIND_LABEL[a.kind] || a.kind,
       cwd: a.cwd, tty: a.tty, host: hostApp(procs, a.pid).name, uptime: a.age,
@@ -626,8 +627,26 @@ async function buildState() {
   }));
 
   for (const pid of cpuHistory.keys()) if (!procs.has(pid)) cpuHistory.delete(pid);
+  for (const id of procKeys.keys()) if (!procs.has(parseInt(id, 10))) procKeys.delete(id);
   assignNames(out);
   return { mode: 'live', generatedAt: now, agents: out };
+}
+
+// A session is keyed by its tty until Claude writes a transcript, then by its
+// session id. Keep the first key for the life of the process (and remember the
+// alias) so the agent's name and look don't change under you.
+const procKeys = new Map();
+function stableKey(a, raw) {
+  if (prefs.aliases[raw]) return prefs.aliases[raw];
+  const id = `${a.pid}:${a.kind}:${a.cwd}`;
+  const first = procKeys.get(id);
+  if (!first) { procKeys.set(id, raw); return raw; }
+  if (first === raw) return raw;
+  prefs.aliases[raw] = first;
+  const ks = Object.keys(prefs.aliases);
+  if (ks.length > 600) for (const k of ks.slice(0, ks.length - 600)) delete prefs.aliases[k];
+  savePrefs();
+  return first;
 }
 
 function assignNames(agents) {
