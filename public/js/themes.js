@@ -112,6 +112,114 @@ function stars(ctx, w, h, t, seed, n = 160, maxY = 0.7) {
   }
 }
 
+
+function sign(ctx, x, y, text, bg, fg = '#fff', size = 11) {
+  ctx.save();
+  ctx.font = `700 ${size}px system-ui, -apple-system, sans-serif`;
+  const tw = ctx.measureText(text).width;
+  ctx.fillStyle = '#6b6f76'; ctx.fillRect(x - 1.5, y - 2, 3, 12);
+  ctx.fillStyle = bg; ctx.fillRect(x - tw / 2 - 7, y - size - 8, tw + 14, size + 8);
+  ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y - size / 2 - 4);
+  ctx.restore();
+}
+function el(ctx, x, y, rx, ry, c) { ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, Math.PI * 2); ctx.fill(); }
+
+// Silicon Valley campuses, drawn from their architecture (no logos).
+function applePark(ctx, x, y, rx) {
+  const ry = rx * 0.26;
+  el(ctx, x, y + 6, rx * 1.05, ry * 1.1, 'rgba(60,80,50,0.25)');
+  el(ctx, x, y, rx, ry, '#8ea4b6');
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1;
+  for (let a = 0.05; a < Math.PI; a += 0.07) {
+    const px = x + Math.cos(a) * rx, py = y + Math.sin(a) * ry;
+    ctx.beginPath(); ctx.moveTo(px, py - 11); ctx.lineTo(px, py); ctx.stroke();
+  }
+  el(ctx, x, y - 11, rx, ry, '#eef1f4');
+  el(ctx, x, y - 11, rx * 0.68, ry * 0.68, '#7d93a5');
+  el(ctx, x, y - 5, rx * 0.68, ry * 0.6, '#5e9a57');
+  const r = rng(77);
+  for (let i = 0; i < 26; i++) {
+    const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 0.6;
+    el(ctx, x + Math.cos(a) * rx * 0.62 * d, y - 5 + Math.sin(a) * ry * 0.5 * d, 5, 3.4, i % 3 ? '#4c8a47' : '#6fae62');
+  }
+  sign(ctx, x - rx * 0.25, y + ry + 22, 'Apple Park', '#f5f5f7', '#1d1d1f');
+}
+function metaCampus(ctx, x, y, s) {
+  const w = 300 * s, d = 50 * s;
+  ctx.fillStyle = '#c9ced6'; ctx.fillRect(x - w / 2, y - d, w, d);
+  ctx.fillStyle = '#9fb6cc';
+  for (let i = 0; i < 14; i++) ctx.fillRect(x - w / 2 + 8 + i * (w - 16) / 14, y - d + 10, (w - 16) / 14 - 5, d - 18);
+  ctx.fillStyle = '#7fa66a'; ctx.fillRect(x - w / 2 - 6, y - d - 8, w + 12, 9);
+  const r = rng(51);
+  for (let i = 0; i < 20; i++) el(ctx, x - w / 2 + r() * w, y - d - 10 - r() * 6, 7 + r() * 6, 6 + r() * 3, i % 2 ? '#4f8a43' : '#6aa357');
+  // the big entrance sign
+  const sx = x + w * 0.08, sy = y - 2 * s;
+  ctx.fillStyle = '#e9ecef'; ctx.fillRect(sx - 62 * s, sy - 46 * s, 124 * s, 46 * s);
+  ctx.fillStyle = '#0866ff'; ctx.fillRect(sx - 57 * s, sy - 42 * s, 114 * s, 30 * s);
+  ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.round(11 * s + 2)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('1 HACKER WAY', sx, sy - 27 * s);
+  ctx.fillStyle = '#5a6470'; ctx.font = `600 ${Math.round(8 * s + 2)}px system-ui, sans-serif`; ctx.fillText('Meta', sx, sy - 6 * s);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+}
+function googleplex(ctx, x, y, s, t) {
+  const cols = ['#4285f4', '#ea4335', '#fbbc05', '#34a853'];
+  const blocks = [[-150, 60, 44], [-80, 90, 62], [20, 70, 48], [95, 80, 38]];
+  blocks.forEach(([bx, bw, bh], i) => {
+    const X = x + bx * s, W = bw * s, Hh = bh * s;
+    ctx.fillStyle = '#e8e6e1'; ctx.fillRect(X, y - Hh, W, Hh);
+    ctx.fillStyle = '#a9c4dc';
+    for (let k = 0; k < 4; k++) ctx.fillRect(X + 5 + k * (W - 10) / 4, y - Hh + 8, (W - 10) / 4 - 4, Hh - 16);
+    ctx.fillStyle = cols[i % 4]; ctx.fillRect(X, y - Hh, W, 5 * s);
+  });
+  // a row of colourful campus bikes
+  for (let i = 0; i < 9; i++) {
+    const bx = x - 140 * s + i * 22 * s + Math.sin(t * 0.3 + i) * 0, by = y + 10 * s;
+    const c = cols[i % 4];
+    ctx.strokeStyle = c; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(bx, by, 4 * s, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.arc(bx + 11 * s, by, 4 * s, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + 5 * s, by - 6 * s); ctx.lineTo(bx + 11 * s, by); ctx.stroke();
+  }
+  sign(ctx, x + 150 * s, y + 18 * s, 'Googleplex', '#ffffff', '#3c4043');
+}
+function nvidiaCampus(ctx, x, y, s) {
+  const w = 280 * s, hgt = 36 * s;
+  ctx.fillStyle = '#2f3a40';
+  ctx.beginPath(); ctx.moveTo(x - w / 2, y); ctx.lineTo(x + w / 2, y); ctx.lineTo(x + w / 2 - 20 * s, y - hgt); ctx.lineTo(x - w / 2 + 20 * s, y - hgt); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = 'rgba(160,200,230,0.35)'; ctx.fillRect(x - w / 2 + 14 * s, y - hgt + 8 * s, w - 28 * s, hgt - 14 * s);
+  // faceted triangular roof
+  const n = 14, top = y - hgt, rh = 22 * s;
+  for (let i = 0; i < n; i++) {
+    const x0 = x - w / 2 + 20 * s + i * (w - 40 * s) / n, x1 = x0 + (w - 40 * s) / n;
+    ctx.fillStyle = i % 2 ? '#cfd8dc' : '#aebcc3';
+    ctx.beginPath(); ctx.moveTo(x0, top); ctx.lineTo((x0 + x1) / 2, top - rh * (0.6 + 0.4 * Math.sin(i * 0.45))); ctx.lineTo(x1, top); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = '#76b900'; ctx.fillRect(x - w / 2 + 20 * s, top - 2, w - 40 * s, 3);
+  sign(ctx, x - w / 2 + 10 * s, y + 20 * s, 'NVIDIA', '#1a1a1a', '#76b900');
+}
+function freeway(ctx, w, y, t) {
+  ctx.fillStyle = '#6d7178'; ctx.fillRect(0, y, w, 40);
+  ctx.fillStyle = '#c8c8c0'; ctx.fillRect(0, y - 3, w, 3); ctx.fillRect(0, y + 40, w, 3);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  for (let x = -((t * 60) % 40); x < w; x += 40) { ctx.fillRect(x, y + 12, 18, 2); ctx.fillRect(w - x, y + 27, 18, 2); }
+  const cols = ['#e74c3c', '#ecf0f1', '#2c3e50', '#3498db', '#f1c40f', '#95a5a6', '#16a085'];
+  for (let i = 0; i < 12; i++) {
+    const lane = i % 2, sp = 70 + (i * 37) % 60;
+    let x = ((i * 173 + t * sp) % (w + 120)) - 60;
+    if (lane) x = w - x;
+    const cy = y + (lane ? 24 : 4);
+    ctx.fillStyle = cols[i % cols.length]; ctx.fillRect(x, cy, 26, 11);
+    ctx.fillStyle = 'rgba(150,200,240,0.8)'; ctx.fillRect(x + (lane ? 4 : 14), cy + 2, 8, 5);
+  }
+  // highway sign
+  const gx = w - 160;
+  ctx.fillStyle = '#6b6f76'; ctx.fillRect(gx, y - 52, 3, 52); ctx.fillRect(gx + 118, y - 52, 3, 52);
+  ctx.fillStyle = '#1f6b3a'; ctx.fillRect(gx - 4, y - 70, 130, 34);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.strokeRect(gx - 1, y - 67, 124, 28);
+  ctx.fillStyle = '#fff'; ctx.font = '700 11px system-ui, sans-serif'; ctx.fillText('US 101  NORTH', gx + 8, y - 55); ctx.fillText('San Francisco  ↑', gx + 8, y - 42);
+}
+
 export const THEMES = {
   hq: {
     name: 'HQ Daylight', emoji: '🏙️', blurb: 'Bright downtown loft. Classic.',
@@ -267,8 +375,33 @@ export const THEMES = {
       ctx.fillStyle = 'rgba(180,195,210,0.25)'; for (let i = 0; i < 5; i++) ctx.fillRect(0, h * 0.86 + i * 10 + Math.sin(t + i) * 2, w, 2);
     },
   },
+  valley: {
+    name: 'Silicon Valley', emoji: '🚀', blurb: 'Campus row on the 101: Apple Park, Meta, Google and NVIDIA next door.',
+    floor: { main: ['#eceae4', '#e4e1da'], review: ['#e3e8ee', '#dae0e8'], lounge: ['#efe3d2', '#e8d9c5'], rec: ['#e1ecdf', '#d7e5d4'], bar: ['#efdcd2', '#e8d1c5'] },
+    wall: '#f5f5f2', frame: '#3d4450', glass: 'rgba(200,230,255,0.25)', partition: 'rgba(220,235,250,0.45)', slab: '#a99f8e',
+    wood: '#c69c6d', wood2: '#8d6b4a', metal: '#a7b0ba', fabric: '#3a7bd5', fabric2: '#f2994a', accent: '#34a853', plant: '#3f9a54', rug: '#4285f4',
+    labels: 'rgba(50,55,65,0.35)', particles: null,
+    bg(ctx, w, h, t) {
+      const s = Math.max(0.6, Math.min(1.2, w / 1440));
+      sky(ctx, w, h, [[0, '#5fa8f0'], [0.55, '#bfe0fb'], [0.75, '#fbe7c6']]);
+      glowCircle(ctx, w * 0.84, h * 0.15, 90, 'rgba(255,248,220,0.95)', 'rgba(255,248,220,0)');
+      clouds(ctx, w, h, t, 17, 'rgba(255,255,255,0.8)', 5, 4);
+      ridge(ctx, w, h * 0.64, 80, 41, '#93abba', 0.5, 70);
+      ridge(ctx, w, h * 0.7, 50, 42, '#d9b56c', 0.4, 80);
+      ridge(ctx, w, h * 0.74, 34, 43, '#c8a25a', 0.4, 90);
+      ctx.fillStyle = '#a8b67e'; ctx.fillRect(0, h * 0.77, w, h);
+      skyline(ctx, w, h * 0.79, 44, { color: '#c9d3dc', minW: 40, maxW: 90, minH: 18, maxH: 60, gap: 30, windows: { rate: 0.5, colors: ['#a9c4dc', '#b8cfe2'] } });
+      ctx.fillStyle = '#9aab70'; ctx.fillRect(0, h * 0.8, w, h);
+      applePark(ctx, w * 0.14, h * 0.83, 200 * s);
+      metaCampus(ctx, w * 0.86, h * 0.82, s);
+      nvidiaCampus(ctx, w * 0.74, h * 0.885, s);
+      googleplex(ctx, w * 0.33, h * 0.885, s, t);
+      for (const [px, ph] of [[0.02, 150], [0.27, 120], [0.47, 140], [0.6, 110], [0.97, 160]]) palm(ctx, w * px, h * 0.93, ph * s, '#3b5b3a', 0.12);
+      freeway(ctx, w, h * 0.93, t);
+    },
+  },
 };
-export const THEME_ORDER = ['hq', 'tokyo', 'alps', 'tropical', 'space', 'london'];
+export const THEME_ORDER = ['hq', 'valley', 'tokyo', 'alps', 'tropical', 'space', 'london'];
 
 // ---------------------------------------------------------------- weather particles (screen space)
 export class Weather {
