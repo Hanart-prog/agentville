@@ -116,7 +116,7 @@ export async function api(path, body) {
   return r.json();
 }
 
-const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js', './daynight.js'];
+const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js', './npcs.js', './hire.js', './celebrate.js', './daynight.js', './sound.js'];
 
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }
