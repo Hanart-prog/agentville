@@ -1,4 +1,4 @@
-// Hire: open a new agent in a fresh Terminal window. Feed: what just happened.
+// Hire: open a new agent in a fresh terminal window. Feed: what just happened.
 import { app, api } from './main.js';
 import { sim } from './sim.js';
 import { button } from './roster.js';
@@ -6,7 +6,7 @@ import { el, esc, toast } from './ui.js';
 
 // ---------------------------------------------------------------- hire
 const modal = el(`<div id="hire" class="modal hidden"><div class="modal-card narrow">
-  <div class="modal-head"><b>➕ Hire an agent</b><span class="muted">Opens a new Terminal window and starts the agent in that folder</span><button class="icon-btn close">✕</button></div>
+  <div class="modal-head"><b>➕ Hire an agent</b><span class="muted">Opens a new terminal window and starts the agent in that folder</span><button class="icon-btn close">✕</button></div>
   <form class="hire-form">
     <label class="field">Project folder<input name="dir" list="hire-dirs" placeholder="~/code/my-app" autocomplete="off" required></label>
     <datalist id="hire-dirs"></datalist>
@@ -73,7 +73,7 @@ function addEvent({ icon, text, at }) {
 }
 
 export function init() {
-  if (app.config && app.config.actions !== false && app.config.platform === 'darwin') button('➕ <span>Hire</span>', 'Start a new agent in a Terminal window', () => open(true), 35);
+  if (app.config && app.config.actions !== false && ['darwin', 'linux', 'win32'].includes(app.config.platform)) button('➕ <span>Hire</span>', 'Start a new agent in a new terminal window', () => open(true), 35);
   sim.on('event', addEvent);
   app.hooks.key.push((e) => { if (e.key === 'Escape') open(false); });
 }

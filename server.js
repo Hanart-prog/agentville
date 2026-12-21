@@ -804,9 +804,70 @@ function demoState() {
   return { mode: 'demo', generatedAt: Date.now(), agents };
 }
 
-// ---------------------------------------------------------------- actions (macOS)
+// ---------------------------------------------------------------- actions
 function asString(s) { return '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
 function shQuote(s) { return "'" + String(s).replace(/'/g, `'\\''`) + "'"; }
+const psQuote = (s) => "'" + String(s).replace(/'/g, "''") + "'";
+
+// open a URL, file or folder with the system's default handler
+function openWith(target) {
+  if (IS_MAC) return run('open', [target]);
+  if (IS_WIN) return run('powershell.exe', ['-NoProfile', '-Command', `Start-Process ${psQuote(target)}`]);
+  return run('xdg-open', [target]);
+}
+async function which(cmd) {
+  const r = await run(IS_WIN ? 'where.exe' : 'sh', IS_WIN ? [cmd] : ['-c', `command -v ${shQuote(cmd)}`]);
+  return r.ok && r.out.trim() ? r.out.trim().split(/\r?\n/)[0] : null;
+}
+// Linux terminal emulators, in order of preference: how to run a command in a new window
+const LINUX_TERMS = [
+  ['x-terminal-emulator', (c) => ['-e', 'bash', '-lc', c]],
+  ['gnome-terminal', (c) => ['--', 'bash', '-lc', c]],
+  ['konsole', (c) => ['-e', 'bash', '-lc', c]],
+  ['kitty', (c) => ['bash', '-lc', c]],
+  ['alacritty', (c) => ['-e', 'bash', '-lc', c]],
+  ['wezterm', (c) => ['start', '--', 'bash', '-lc', c]],
+  ['ghostty', (c) => ['-e', 'bash', '-lc', c]],
+  ['xfce4-terminal', (c) => ['-x', 'bash', '-lc', c]],
+  ['tilix', (c) => ['-e', 'bash', '-lc', c]],
+  ['xterm', (c) => ['-e', 'bash', '-lc', c]],
+];
+// Run a shell command in a new terminal window, in `dir`. Returns the app used.
+async function newTerminal(dir, command) {
+  if (IS_MAC) {
+    const r = await run('osascript', ['-e', `tell application "Terminal" to do script ${asString('cd ' + shQuote(dir) + ' && ' + command)}`, '-e', 'tell application "Terminal" to activate']);
+    return r.ok ? 'Terminal' : null;
+  }
+  if (IS_WIN) {
+    // Windows Terminal if it's there, otherwise a classic console window
+    const wt = await which('wt.exe');
+    const args = wt ? ['-NoProfile', '-Command', `Start-Process wt.exe -ArgumentList ${psQuote(`-d "${dir}" cmd /k ${command}`)}`]
+      : ['-NoProfile', '-Command', `Start-Process cmd.exe -WorkingDirectory ${psQuote(dir)} -ArgumentList ${psQuote('/k ' + command)}`];
+    const r = await run('powershell.exe', args);
+    return r.ok ? (wt ? 'Windows Terminal' : 'a console window') : null;
+  }
+  for (const [bin, argv] of LINUX_TERMS) {
+    if (!(await which(bin))) continue;
+    const child = require('child_process').spawn(bin, argv(`cd ${shQuote(dir)} && ${command}; exec bash`), { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+    return bin;
+  }
+  return null;
+}
+// Bring the window that owns `pid` to the front (Linux needs xdotool on X11).
+async function focusPid(pid) {
+  if (IS_WIN) {
+    const r = await run('powershell.exe', ['-NoProfile', '-Command', `(New-Object -ComObject WScript.Shell).AppActivate(${Number(pid)})`]);
+    return r.ok && /True/i.test(r.out);
+  }
+  if (IS_LINUX && (await which('xdotool'))) {
+    const r = await run('xdotool', ['search', '--onlyvisible', '--pid', String(pid)]);
+    const win = r.out.trim().split('\n').filter(Boolean).pop();
+    if (win) return (await run('xdotool', ['windowactivate', win])).ok;
+  }
+  return false;
+}
 
 const EDITORS = {
   'Visual Studio Code': { scheme: 'vscode', storage: 'Code' },
@@ -818,21 +879,29 @@ const EDITORS = {
 // Which open editor window contains this folder? (from the editor's own window state)
 function editorWindowFor(storageName, cwd) {
   if (!cwd) return null;
-  const st = readJSON(path.join(HOME, 'Library', 'Application Support', storageName, 'User', 'globalStorage', 'storage.json'), null);
+  const base = IS_MAC ? path.join(HOME, 'Library', 'Application Support') : IS_WIN ? (process.env.APPDATA || path.join(HOME, 'AppData', 'Roaming')) : (process.env.XDG_CONFIG_HOME || path.join(HOME, '.config'));
+  const st = readJSON(path.join(base, storageName, 'User', 'globalStorage', 'storage.json'), null);
   const ws = st && st.windowsState;
   if (!ws) return null;
   const folders = [ws.lastActiveWindow, ...(ws.openedWindows || [])].filter((w) => w && w.folder && w.folder.startsWith('file://'))
-    .map((w) => decodeURIComponent(w.folder.slice(7)));
-  const hits = folders.filter((f) => cwd === f || cwd.startsWith(f.endsWith('/') ? f : f + '/'));
+    .map((w) => fileUrlToPath(w.folder));
+  const norm = (x) => (IS_WIN ? x.replace(/\\/g, '/').toLowerCase() : x);
+  const c = norm(cwd);
+  const hits = folders.filter((f) => { const n = norm(f); return c === n || c.startsWith(n.endsWith('/') ? n : n + '/'); });
   hits.sort((x, y) => y.length - x.length);
   return hits[0] || null;
 }
 
+function fileUrlToPath(u) {
+  let p = decodeURIComponent(u.slice(7));
+  if (/^\/[a-zA-Z]:/.test(p)) p = p.slice(1).replace(/\//g, '\\'); // file:///c:/code -> c:\code
+  return p;
+}
+
 async function attach(agent) {
-  if (process.platform !== 'darwin') return { ok: false, message: 'Attach is only implemented for macOS right now.' };
-  const tty = agent.tty && /^ttys?\d+$/.test(agent.tty) ? '/dev/' + agent.tty : null;
+  const tty = agent.tty && /^(ttys?\d+|pts\/\d+)$/.test(agent.tty) ? '/dev/' + agent.tty : null;
   const host = agent.host;
-  if (tty && host === 'Terminal') {
+  if (IS_MAC && tty && host === 'Terminal') {
     const r = await run('osascript', ['-e', `tell application "Terminal"
   repeat with w in windows
     try
@@ -851,7 +920,7 @@ return "missing"`]);
     if (r.out.trim() === 'ok') return { ok: true, message: `Opened ${agent.name}'s Terminal tab` };
     return { ok: false, message: r.err ? 'macOS blocked it: allow Automation for Terminal in System Settings › Privacy & Security.' : 'Could not find that Terminal tab.' };
   }
-  if (tty && /iTerm/.test(host)) {
+  if (IS_MAC && tty && /iTerm/.test(host)) {
     const r = await run('osascript', ['-e', `tell application "iTerm2"
   repeat with w in windows
     try
@@ -878,21 +947,24 @@ return "missing"`]);
     const line = sess.out.split('\n').find((l) => l.startsWith(tty + ' '));
     if (line) {
       const target = line.split(' ')[1];
-      await run('osascript', ['-e', `tell application "Terminal" to do script ${asString('tmux attach -t ' + shQuote(target.split(':')[0]) + ' \\; select-pane -t ' + shQuote(target))}`, '-e', 'tell application "Terminal" to activate']);
-      return { ok: true, message: `Attached to tmux ${target} in a new Terminal window` };
+      const app = await newTerminal(agent.cwd || HOME, 'tmux attach -t ' + shQuote(target.split(':')[0]) + ' \\; select-pane -t ' + shQuote(target));
+      if (app) return { ok: true, message: `Attached to tmux ${target} in a new ${app} window` };
+      return { ok: false, message: `Couldn't open a terminal. Run: tmux attach -t ${target.split(':')[0]}` };
     }
   }
   // Editors and other terminals: bring the host app to the front.
   const procs = await listProcesses();
   const h = hostApp(procs, agent.pid);
   const editor = EDITORS[h.name];
-  if (h.bundle && editor) {
+  if ((h.bundle || !IS_MAC) && editor) {
     // Focus the editor window that has the agent's folder open, then open the exact session.
     const folder = editorWindowFor(editor.storage, agent.cwd);
-    await run('open', folder ? ['-a', h.bundle, folder] : ['-a', h.bundle]);
+    if (IS_MAC) await run('open', folder ? ['-a', h.bundle, folder] : ['-a', h.bundle]);
+    else if (folder) await openWith(`${editor.scheme}://file/${folder.replace(/\\/g, '/')}`);
+    else if (h.pid) await focusPid(h.pid);
     if (agent.kind === 'claude' && agent.sessionId && /^[\w-]+$/.test(agent.sessionId)) {
       await sleep(folder ? 400 : 150);
-      await run('open', [`${editor.scheme}://anthropic.claude-code/open?session=${agent.sessionId}`]);
+      await openWith(`${editor.scheme}://anthropic.claude-code/open?session=${agent.sessionId}`);
       return { ok: true, message: `Opened ${agent.name}'s conversation in ${h.name}${folder ? ' (' + path.basename(folder) + ')' : ''}.` };
     }
     return { ok: true, message: `Brought ${h.name} to the front${folder ? ' on ' + path.basename(folder) : ''} — ${agent.name} is in the ${agent.kindLabel} panel.` };
@@ -900,6 +972,11 @@ return "missing"`]);
   if (h.bundle) {
     await run('open', ['-a', h.bundle]);
     return { ok: true, message: `Brought ${h.name} to the front — that's where ${agent.name} is running.` };
+  }
+  if (!IS_MAC && h.pid) {
+    if (await focusPid(h.pid)) return { ok: true, message: `Brought ${h.name} to the front — that's where ${agent.name} is running${agent.tty ? ' (' + agent.tty + ')' : ''}.` };
+    const hint = IS_LINUX ? ' Install xdotool to let Agentville bring it forward (X11 only).' : '';
+    return { ok: false, message: `${agent.name} is in a ${h.name} window${agent.tty ? ' on ' + agent.tty : ''}, but I couldn't bring it forward.${hint}` };
   }
   return { ok: false, message: `${agent.name} isn't attached to a terminal window I can open (host: ${host}).` };
 }
@@ -912,7 +989,7 @@ function bundledClaude() {
     let names = [];
     try { names = fs.readdirSync(dir).filter((n) => n.startsWith('anthropic.claude-code-')); } catch { continue; }
     for (const n of names) {
-      const bin = path.join(dir, n, 'resources', 'native-binary', 'claude');
+      const bin = path.join(dir, n, 'resources', 'native-binary', IS_WIN ? 'claude.exe' : 'claude');
       try { const st = fs.statSync(bin); if (st.isFile() && (!best || st.mtimeMs > best.t)) best = { bin, t: st.mtimeMs }; } catch { }
     }
   }
@@ -920,17 +997,18 @@ function bundledClaude() {
 }
 
 async function hire({ dir, kind }) {
-  if (process.platform !== 'darwin') return { ok: false, message: 'Hiring opens a Terminal window and is only implemented on macOS.' };
   let cmd = HIRE_CMDS[kind];
   if (!cmd) return { ok: false, message: 'Unknown agent type.' };
   // no `claude` on PATH? the VS Code / Cursor extension ships the same CLI
   const bundled = kind === 'claude' ? bundledClaude() : null;
-  if (bundled) cmd = `if command -v claude >/dev/null 2>&1; then claude; else ${shQuote(bundled)}; fi`;
-  let full = String(dir || '').trim().replace(/^~(?=$|\/)/, HOME);
+  // decide inside the new terminal's own shell, which knows the user's full PATH
+  if (bundled) cmd = IS_WIN ? `(where claude >nul 2>nul && claude || "${bundled}")` : `if command -v claude >/dev/null 2>&1; then claude; else ${shQuote(bundled)}; fi`;
+  let full = String(dir || '').trim().replace(/^~(?=$|[\\/])/, HOME);
   if (!full || !path.isAbsolute(full)) return { ok: false, message: 'Give an absolute folder path (or start with ~/).' };
   try { if (!fs.statSync(full).isDirectory()) throw 0; } catch { return { ok: false, message: 'That folder does not exist.' }; }
-  const r = await run('osascript', ['-e', `tell application "Terminal" to do script ${asString('cd ' + shQuote(full) + ' && ' + cmd)}`, '-e', 'tell application "Terminal" to activate']);
-  return r.ok ? { ok: true, message: `New ${KIND_LABEL[kind]} hire is setting up a desk in ${path.basename(full)}…` } : { ok: false, message: 'Terminal refused: ' + clip(r.err, 140) };
+  const app = await newTerminal(full, cmd);
+  if (app) return { ok: true, message: `New ${KIND_LABEL[kind]} hire is setting up a desk in ${path.basename(full)} (${app})…` };
+  return { ok: false, message: IS_LINUX ? 'No terminal emulator found (tried gnome-terminal, konsole, kitty, alacritty, xterm…).' : IS_MAC ? 'Terminal refused. Allow Automation for Terminal in System Settings › Privacy & Security.' : 'Could not open a terminal window.' };
 }
 
 // ---------------------------------------------------------------- http
@@ -985,7 +1063,7 @@ const server = http.createServer(async (req, res) => {
         const state = await getState();
         const agent = state.agents.find((a) => a.id === String(body.id));
         if (!agent || !agent.cwd) return send(res, 404, { ok: false, message: 'Unknown agent.' });
-        await run('open', [agent.cwd]); return send(res, 200, { ok: true, message: 'Opened in Finder' });
+        await openWith(agent.cwd); return send(res, 200, { ok: true, message: IS_MAC ? 'Opened in Finder' : IS_WIN ? 'Opened in Explorer' : 'Opened in your file manager' });
       }
       if (url.pathname === '/api/hire') {
         if (!ACTIONS) return send(res, 403, { ok: false, message: 'Started with --no-actions.' });
@@ -1081,7 +1159,7 @@ else if (require.main === module) {
   });
 }
 
-module.exports = { parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { fileUrlToPath, parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)

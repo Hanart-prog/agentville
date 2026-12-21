@@ -56,3 +56,8 @@ test('the folder can be read from a Claude transcript', async () => {
   fs.writeFileSync(f, [JSON.stringify({ type: 'summary', summary: 'x' }), JSON.stringify({ type: 'user', cwd: 'C:\\code\\shop' })].join('\n'));
   assert.strictEqual(await S.transcriptCwd(f), 'C:\\code\\shop');
 });
+
+test('editor window folders become paths on every OS', () => {
+  assert.strictEqual(S.fileUrlToPath('file:///Users/me/code/my%20app'), '/Users/me/code/my app');
+  assert.strictEqual(S.fileUrlToPath('file:///c%3A/Users/me/code/shop'), 'c:\\Users\\me\\code\\shop');
+});
