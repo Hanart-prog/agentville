@@ -106,13 +106,18 @@ Run `node server.js --protocol` to print instructions you can paste into a
 | **⌨️ Attach** | Focuses the exact Terminal or iTerm2 tab, attaches to tmux, or brings VS Code / Cursor to the front |
 | **🙋 Needs you** (`N`) | Jumps to the next agent waiting on you; optional desktop notifications |
 | **👥 Roster** (`R`) | Everyone at a glance, sorted by urgency |
-| **🎨 Themes** (`T`) | HQ Daylight, Tokyo Night, Swiss Alps, Tropical Sunset, Orbital Station, Rainy London |
+| **🎨 Themes** (`T`) | HQ Daylight, Silicon Valley, Tokyo Night, Swiss Alps, Tropical Sunset, Orbital Station, Rainy London |
+| **🧊 3D** (`3`) | Switch to a real 3D office: drag to orbit, right-drag to pan, scroll to zoom, click anyone |
+| **🎉 Merges** | When an agent's PR merges: confetti, cheers, and the idle crew heads to the bar (`P` for a test party) |
+| **🔊 Sound** (`M`) | Optional, off by default: typing, pool balls, the coffee machine, a chime when someone needs you |
 | **🛠 Edit office** (`E`) | Place, drag, rotate (`R`), duplicate (`D`) and delete furniture: pool tables, foosball, bar counters, arcade cabinets, nap pods, fish tanks… |
 | **➕ Hire** | Opens a new Terminal window and starts an agent in the folder you pick |
 | **🎨 Customize** | Rename agents and pick their hair, outfit and accessories |
 | **Visitors** (`V`) | The pizza guy, the janitor, IT, a rubber duck consultant, Mochi the cat and theme guests drop by to comment on your agents' work |
 
-Drag to pan, scroll to zoom, `C` to recenter, `Esc` to close things.
+Drag to pan, scroll to zoom, `C` to recenter, `Esc` to close things. The light
+follows your clock, from golden hour to night with the lamps on. Agents that have
+been idle for hours are hidden; show them from the roster footer.
 
 ## Where your stuff is saved
 
@@ -135,6 +140,8 @@ node server.js [--port 4800] [--demo] [--no-actions]
   Privacy & Security › Automation.
 - Agents in editor extensions (VS Code, Cursor) can't be focused down to the exact
   panel, so Attach brings the editor to the front.
+- **3D mode** loads three.js from jsDelivr the first time you switch to it. The
+  rest of Agentville works offline.
 - Two agents in the same folder are told apart by their transcripts. For clean
   status, give each agent its own git worktree:
   `git worktree add ../my-app-pete -b pete/feature`.
