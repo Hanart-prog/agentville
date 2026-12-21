@@ -464,6 +464,9 @@ async function buildState() {
     const branch = (sb && sb.branch) || (git && git.branch) || null;
     const pr = a.cwd && git ? prFacts(a.cwd, branch) : null;
 
+    // an editor extension's shared app-server with no recent session
+    const dormant = !tr && a.cwd === '/';
+    if (dormant) a.cwd = null;
     const trIdle = tr ? (now - tr.mtime) / 1000 : null;
     const busy = cpuDelta > 0.04 || kidCpu > 5 || (trIdle !== null && trIdle < 12) || (ttyIdle !== null && ttyIdle < 6);
 
@@ -487,7 +490,7 @@ async function buildState() {
     else if ((sb && sb.ready_for_pr) || prOpen || readyInferred) {
       status = 'review';
       why = prOpen ? `PR #${pr.number} is open${pr.reviewDecision ? ' · ' + pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : ''}` : sb && sb.ready_for_pr ? 'Reported ready for PR' : `${git.ahead} commit(s) ahead of ${git.base}, clean tree`;
-    } else { status = 'idle'; why = tr && tr.turn === 'done' ? 'Finished the turn — waiting for you' : 'Quiet'; }
+    } else { status = 'idle'; why = dormant ? `${KIND_LABEL[a.kind]} is open in ${hostApp(procs, a.pid).name} with no active session` : tr && tr.turn === 'done' ? 'Finished the turn — waiting for you' : 'Quiet'; }
 
     const key = `${a.kind}:${a.cwd}#${tr ? tr.sessionId : a.tty || 'pid' + a.pid}`;
     return {
