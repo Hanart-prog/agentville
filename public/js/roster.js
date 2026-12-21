@@ -92,7 +92,8 @@ export function init() {
   sim.on('select', renderRoster);
   sim.on('blocked', (a) => {
     if (localStorage.getItem('notify') === '1' && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
-      const n = new Notification(`${a.name} needs you`, { body: a.blocked || 'Blocked', tag: 'blocked-' + a.id });
+      // keep it vague: notifications show on the lock screen, and commands can contain secrets
+      const n = new Notification(`${a.name} needs you`, { body: `${a.name} is waiting for you in ${a.git && a.git.repo ? a.git.repo : 'their terminal'}.`, tag: 'blocked-' + a.id });
       n.onclick = () => { window.focus(); sim.select(a.id); };
     }
   });

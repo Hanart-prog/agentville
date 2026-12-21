@@ -43,7 +43,7 @@ function loop() {
 }
 
 export function apply(id, quiet) {
-  if (!THEMES[id]) return;
+  if (!Object.prototype.hasOwnProperty.call(THEMES, id)) return;
   const veil = document.getElementById('veil') || document.body.appendChild(el('<div id="veil"></div>'));
   veil.classList.add('on');
   setTimeout(() => {

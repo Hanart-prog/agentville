@@ -37,28 +37,65 @@ const HOME = os.homedir();
 const IS_MAC = process.platform === 'darwin', IS_WIN = process.platform === 'win32', IS_LINUX = process.platform === 'linux';
 const STATE_DIR = path.join(HOME, '.agent-office');
 const PUBLIC = path.join(__dirname, 'public');
-const TOKEN = crypto.randomBytes(18).toString('hex');
+function readText(file) { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } }
 const STARTED = Date.now();
+const { redact } = require('./bin/redact.js');
 
-fs.mkdirSync(STATE_DIR, { recursive: true });
+// ~/.agent-office is private to you (like ~/.claude): it holds prompts' folders,
+// commands from hook records, and the login token.
+function secureStateDir() {
+  fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 });
+  if (IS_WIN) return;
+  const fix = (dir) => {
+    try { fs.chmodSync(dir, 0o700); } catch { }
+    let names = []; try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { }
+    for (const d of names) {
+      const f = path.join(dir, d.name);
+      if (d.isDirectory()) fix(f); else if (d.isFile()) { try { fs.chmodSync(f, 0o600); } catch { } }
+    }
+  };
+  fix(STATE_DIR);
+}
+secureStateDir();
+
+// The login secret. Kept in a file only you can read, never put in the page:
+// the browser trades it once for an HttpOnly cookie.
+const TOKEN_FILE = path.join(STATE_DIR, 'token');
+let TOKEN = null;
+function getToken() {
+  if (TOKEN) return TOKEN;
+  const t = readText(TOKEN_FILE);
+  if (/^[a-f0-9]{48}$/.test(t)) return (TOKEN = t);
+  TOKEN = crypto.randomBytes(24).toString('hex');
+  fs.writeFileSync(TOKEN_FILE, TOKEN, { mode: 0o600 });
+  return TOKEN;
+}
+function sameSecret(a, b) {
+  const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+}
 
 // ---------------------------------------------------------------- helpers
-function run(cmd, args, { cwd, timeout = 4000 } = {}) {
+function run(cmd, args, { cwd, timeout = 4000, env } = {}) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20 }, (err, stdout, stderr) => {
+    execFile(cmd, args, { cwd, timeout, maxBuffer: 8 << 20, env: env ? { ...process.env, ...env } : undefined }, (err, stdout, stderr) => {
       resolve({ ok: !err, code: err ? err.code : 0, out: String(stdout || ''), err: String(stderr || '') });
     });
   });
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function readText(file) { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } }
 function readJSON(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
 }
+// Atomic write that never loosens permissions: keeps an existing file's mode
+// (0600 for new files) and writes through symlinks (dotfile setups).
 function writeJSON(file, data) {
-  const tmp = file + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, file);
+  let target = file, mode = 0o600;
+  try { target = fs.realpathSync(file); mode = fs.statSync(target).mode & 0o777; } catch { }
+  const tmp = target + '.' + process.pid + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode });
+  try { fs.chmodSync(tmp, mode); } catch { }
+  fs.renameSync(tmp, target);
 }
 function parseClock(s) { // "1-02:03:04" | "02:03:04" | "03:04" | "0:01.23"
   if (!s) return 0;
@@ -111,22 +148,22 @@ function agentKind(command) {
 
 async function listProcesses() {
   if (IS_WIN) {
-    const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CreationDate,KernelModeTime,UserModeTime,Name,CommandLine | ConvertTo-Json -Compress';
+    const ps = 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,SessionId,CreationDate,KernelModeTime,UserModeTime,Name,CommandLine | ConvertTo-Json -Compress';
     const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 15000 });
     return parseWinProcs(r.out, Date.now());
   }
   // macOS: -ax lists everyone's processes (-e would mean "show environment" there)
-  const r = await run('ps', IS_MAC ? ['-axo', 'pid=,ppid=,tty=,etime=,time=,pcpu=,command='] : ['-eo', 'pid=,ppid=,tty=,etime=,time=,pcpu=,args=']);
+  const r = await run('ps', IS_MAC ? ['-axo', 'uid=,pid=,ppid=,tty=,etime=,time=,pcpu=,command='] : ['-eo', 'uid=,pid=,ppid=,tty=,etime=,time=,pcpu=,args=']);
   return parsePs(r.out);
 }
 function parsePs(out) {
   const procs = new Map();
   for (const line of out.split('\n')) {
-    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/);
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/);
     if (!m) continue;
-    procs.set(Number(m[1]), {
-      pid: Number(m[1]), ppid: Number(m[2]), tty: m[3] === '??' || m[3] === '?' ? null : m[3],
-      age: parseClock(m[4]), cpu: parseClock(m[5]), pcpu: Number(m[6]), command: m[7],
+    procs.set(Number(m[2]), {
+      uid: Number(m[1]), pid: Number(m[2]), ppid: Number(m[3]), tty: m[4] === '??' || m[4] === '?' ? null : m[4],
+      age: parseClock(m[5]), cpu: parseClock(m[6]), pcpu: Number(m[7]), command: m[8],
     });
   }
   return procs;
@@ -142,7 +179,7 @@ function parseWinProcs(out, now) {
     const d = String(p.CreationDate || '');
     const ms = /Date\((\d+)/.test(d) ? Number(d.match(/Date\((\d+)/)[1]) : Date.parse(d);
     procs.set(p.ProcessId, {
-      pid: p.ProcessId, ppid: p.ParentProcessId || 0, tty: null,
+      pid: p.ProcessId, ppid: p.ParentProcessId || 0, tty: null, session: p.SessionId,
       age: ms ? Math.max(0, (now - ms) / 1000) : 0,
       cpu: ((Number(p.KernelModeTime) || 0) + (Number(p.UserModeTime) || 0)) / 1e7,
       pcpu: 0, command: p.CommandLine || p.Name || '',
@@ -198,6 +235,15 @@ function hostApp(procs, pid) {
   return { name: 'unknown', bundle: null };
 }
 
+function isMine(p, procs) {
+  if (IS_WIN) { const me = procs.get(process.pid); return !me || me.session === undefined || p.session === me.session; }
+  return p.uid === undefined || p.uid === process.getuid();
+}
+// Attach only ever launches apps that you or the system own
+function trustedBundle(bundle) {
+  try { const st = fs.statSync(bundle); return st.uid === 0 || st.uid === process.getuid(); } catch { return false; }
+}
+
 function descendants(procs, pid) {
   const kids = [];
   const stack = [pid];
@@ -212,7 +258,16 @@ function descendants(procs, pid) {
 const gitCache = new Map();
 // Agents run in repos you may not trust. A repo's own config can make `git status`
 // run a program (core.fsmonitor), so switch that off and never take index locks.
-function git(args, cwd) { return run('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', ...args], { cwd }); }
+const SAFE_GIT = [['core.fsmonitor', 'false'], ['log.showSignature', 'false'], ['status.submoduleSummary', 'false'], ['diff.external', ''], ['core.pager', 'cat']];
+// the same overrides as environment, so they also apply to git commands that gh runs
+const SAFE_GIT_ENV = { GIT_CONFIG_COUNT: String(SAFE_GIT.length), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
+SAFE_GIT.forEach(([k, v], i) => { SAFE_GIT_ENV['GIT_CONFIG_KEY_' + i] = k; SAFE_GIT_ENV['GIT_CONFIG_VALUE_' + i] = v; });
+function git(args, cwd) { return run('git', ['-c', 'core.fsmonitor=false', '--no-optional-locks', ...args], { cwd, env: SAFE_GIT_ENV }); }
+// A repo can define clean/smudge filters in its own config, and `git status` runs them.
+async function repoDefinesFilters(cwd) {
+  const r = await git(['config', '--show-scope', '--get-regexp', '^filter\\.'], cwd);
+  return r.out.split('\n').some((l) => /^(local|worktree)\s/.test(l));
+}
 async function gitFacts(cwd) {
   const hit = gitCache.get(cwd);
   if (hit && Date.now() - hit.at < 6000) return hit.v;
@@ -222,7 +277,7 @@ async function gitFacts(cwd) {
     const root = top.out.trim();
     const [br, st, last, def] = await Promise.all([
       git(['rev-parse', '--abbrev-ref', 'HEAD'], cwd),
-      git(['status', '--porcelain'], cwd),
+      repoDefinesFilters(cwd).then((risky) => (risky ? { ok: false, out: '', risky } : git(['status', '--porcelain', '--ignore-submodules=all'], cwd))),
       git(['log', '-1', '--format=%s%x09%cr'], cwd),
       git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], cwd),
     ]);
@@ -236,7 +291,8 @@ async function gitFacts(cwd) {
     const [subject, when] = last.out.trim().split('\t');
     v = {
       repo: path.basename(root), root, branch,
-      dirty: st.out.split('\n').filter(Boolean).length,
+      dirty: st.risky ? undefined : st.out.split('\n').filter(Boolean).length, // unknown when the repo defines its own filters
+      untrustedFilters: st.risky || undefined,
       ahead, base: base ? base.replace(/^origin\//, '') : null,
       lastCommit: subject ? { subject: clip(subject, 120), when } : null,
     };
@@ -259,7 +315,9 @@ function prFacts(cwd, branch) {
     (async () => {
       if (ghAvailable === null) ghAvailable = (await run('gh', ['--version'])).ok;
       if (ghAvailable) {
-        const r = await run('gh', ['pr', 'view', branch, '--json', 'number,title,url,state,isDraft,reviewDecision,mergedAt,statusCheckRollup,reviews'], { cwd, timeout: 10000 });
+        // the branch can come from a repo file: never let it look like an option
+        if (!/^[\w./@+-]{1,200}$/.test(branch) || branch.startsWith('-')) { entry.at = Date.now(); entry.loading = false; return; }
+        const r = await run('gh', ['pr', 'view', '--json', 'number,title,url,state,isDraft,reviewDecision,mergedAt,statusCheckRollup,reviews', '--', branch], { cwd, timeout: 10000, env: SAFE_GIT_ENV });
         entry.v = r.ok ? summarizePR(JSON.parse(r.out)) : null;
       }
       entry.at = Date.now(); entry.loading = false;
@@ -484,10 +542,26 @@ async function parseCodexTranscript(file) {
   return v;
 }
 
+// Read a small regular file from a repo you may not trust: no symlinks (could point
+// at /dev/zero), no FIFOs (would hang), at most `max` bytes.
+async function readSmallFile(file, max) {
+  let fh;
+  try {
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0);
+    fh = await fsp.open(file, flags);
+    const st = await fh.stat();
+    if (!st.isFile() || st.size > max) return null;
+    const buf = Buffer.alloc(st.size);
+    const { bytesRead } = await fh.read(buf, 0, st.size, 0);
+    return buf.toString('utf8', 0, bytesRead);
+  } catch { return null; } finally { if (fh) await fh.close().catch(() => {}); }
+}
+
 // Optional self-reported STATUS block (OUTBOX.md / AGENT_STATUS.md)
 async function statusBlock(cwd) {
   for (const f of ['AGENT_STATUS.md', 'OUTBOX.md', '.agent-office/status.md']) {
-    let text; try { text = await fsp.readFile(path.join(cwd, f), 'utf8'); } catch { continue; }
+    const text = await readSmallFile(path.join(cwd, f), 65536);
+    if (text === null) continue;
     const lines = text.split('\n');
     const idx = lines.map((l) => l.trim()).lastIndexOf('STATUS');
     if (idx < 0) continue;
@@ -558,7 +632,7 @@ function installHooks() {
   const exists = fs.existsSync(CLAUDE_SETTINGS);
   let st;
   try { st = exists ? JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8')) : {}; } catch { console.error(`  ${CLAUDE_SETTINGS} is not valid JSON; fix it first.`); process.exit(1); }
-  if (exists) { const bak = `${CLAUDE_SETTINGS}.agentville-bak-${Date.now()}`; fs.copyFileSync(CLAUDE_SETTINGS, bak); console.log(`  backup: ${bak}`); }
+  if (exists) { const bak = `${CLAUDE_SETTINGS}.agentville-bak-${Date.now()}`; fs.copyFileSync(CLAUDE_SETTINGS, bak); try { fs.chmodSync(bak, 0o600); } catch { } console.log(`  backup: ${bak}`); }
   stripOurHooks(st);
   st.hooks = st.hooks || {};
   const command = `"${process.execPath}" "${path.join(__dirname, 'bin', 'hook.js')}" # ${HOOK_MARK}`;
@@ -605,6 +679,7 @@ async function buildState() {
     if (p.pid === process.pid) continue;
     const kind = agentKind(p.command);
     if (!kind) continue;
+    if (!isMine(p, procs)) continue; // other people's processes on a shared machine are not your agents
     if (/\s(mcp|--version|-v|update|doctor)(\s|$)/.test(p.command)) continue;
     candidates.push({ ...p, kind });
   }
@@ -695,11 +770,11 @@ async function buildState() {
       id: String(a.pid), key, pid: a.pid, kind: a.kind, kindLabel: KIND_LABEL[a.kind] || a.kind,
       cwd: a.cwd, tty: a.tty, host: hostApp(procs, a.pid).name, uptime: a.age,
       cpu: Math.round(cpuDelta * 1000) / 10,
-      status, why, blocked,
-      task: (sb && sb.task) || (tr && tr.task ? clip(tr.task.text, 500) : null),
+      status, why: redact(why), blocked: redact(blocked),
+      task: redact((sb && sb.task) || (tr && tr.task ? clip(tr.task.text, 500) : null)),
       taskAt: tr && tr.task ? tr.task.at : null,
-      doing: tr && tr.lastAction ? tr.lastAction.text : null,
-      said: tr && tr.lastSaid ? tr.lastSaid.text : null,
+      doing: redact(tr && tr.lastAction ? tr.lastAction.text : null),
+      said: redact(tr && tr.lastSaid ? tr.lastSaid.text : null),
       next: sb && sb.next,
       model: tr && tr.model,
       lastActivity: trIdle !== null ? Math.round(trIdle) : ttyIdle !== null ? Math.round(ttyIdle) : null,
@@ -845,7 +920,7 @@ async function newTerminal(dir, command) {
   if (IS_WIN) {
     // Windows Terminal if it's there, otherwise a classic console window
     const wt = await which('wt.exe');
-    const args = wt ? ['-NoProfile', '-Command', `Start-Process wt.exe -ArgumentList ${psQuote(`-d "${dir.replace(/;/g, '\\;')}" cmd /k ${command.replace(/;/g, '\\;')}`)}`]
+    const args = wt ? ['-NoProfile', '-Command', `Start-Process wt.exe -ArgumentList ${psQuote(`-d "${dir.replace(/\\$/, '\\.').replace(/;/g, '\\;')}" cmd /k ${command.replace(/;/g, '\\;')}`)}`]
       : ['-NoProfile', '-Command', `Start-Process cmd.exe -WorkingDirectory ${psQuote(dir)} -ArgumentList ${psQuote('/k ' + command)}`];
     const r = await run('powershell.exe', args);
     return r.ok ? (wt ? 'Windows Terminal' : 'a console window') : null;
@@ -960,7 +1035,7 @@ return "missing"`]);
   const procs = await listProcesses();
   const h = hostApp(procs, agent.pid);
   const editor = EDITORS[h.name];
-  if ((h.bundle || !IS_MAC) && editor) {
+  if ((h.bundle ? trustedBundle(h.bundle) : !IS_MAC) && editor) {
     // Focus the editor window that has the agent's folder open, then open the exact session.
     const folder = editorWindowFor(editor.storage, agent.cwd);
     if (IS_MAC) await run('open', folder ? ['-a', h.bundle, folder] : ['-a', h.bundle]);
@@ -973,6 +1048,7 @@ return "missing"`]);
     }
     return { ok: true, message: `Brought ${h.name} to the front${folder ? ' on ' + path.basename(folder) : ''} — ${agent.name} is in the ${agent.kindLabel} panel.` };
   }
+  if (h.bundle && !trustedBundle(h.bundle)) return { ok: false, message: `${agent.name} runs inside ${h.name}, which isn't owned by you, so Agentville won't open it.` };
   if (h.bundle) {
     await run('open', ['-a', h.bundle]);
     return { ok: true, message: `Brought ${h.name} to the front — that's where ${agent.name} is running.` };
@@ -1019,6 +1095,17 @@ async function hire({ dir, kind }) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 
+const COOKIE = `agentville_${PORT}`;
+function authed(req) {
+  const m = String(req.headers.cookie || '').match(new RegExp(`(?:^|;\\s*)${COOKIE}=([a-f0-9]+)`));
+  return !!m && sameSecret(m[1], getToken());
+}
+const LOGIN_PAGE = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Agentville</title>
+<style>body{font:16px system-ui,sans-serif;background:#14161d;color:#e8e9ee;display:grid;place-items:center;height:100vh;margin:0}
+div{max-width:520px;padding:28px 32px;background:#1d2029;border-radius:16px}code{background:#2a2e3a;padding:2px 7px;border-radius:6px}</style></head>
+<body><div><h2>🏢 Agentville is private</h2><p>Open it with the command, which logs this browser in:</p><p><code>agentville</code> &nbsp;or&nbsp; <code>npx agentville-office</code></p>
+<p style="opacity:.7">Or use the link it printed in your terminal. After that, this address and your bookmarks just work.</p></div></body></html>`;
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 // Saved data comes from the page; keep only what the app understands.
 function cleanLook(look) {
   const out = {};
@@ -1055,12 +1142,27 @@ function readBody(req) {
 const server = http.createServer(async (req, res) => {
   try {
     if (!ALLOWED_HOSTS.has(req.headers.host)) return send(res, 403, { error: 'bad host' });
-    const url = new URL(req.url, `http://${req.headers.host}`);
+    // other websites never get anything, not even a "yes, it's running"
+    if (req.headers['sec-fetch-site'] === 'cross-site') return send(res, 403, { error: 'cross-site' });
+    let url;
+    try { url = new URL(req.url, `http://${req.headers.host}`); } catch { return send(res, 400, { error: 'bad url' }); }
+
+    // Login: the `agentville` command opens /?token=… once; we trade it for an HttpOnly
+    // cookie and drop the token from the address bar. Everything else needs that cookie,
+    // so other people on this computer (and other websites) can't see or do anything.
+    const tok = url.searchParams.get('token');
+    if (tok !== null) {
+      if (!sameSecret(tok, getToken())) return send(res, 403, LOGIN_PAGE, MIME['.html']);
+      res.writeHead(303, { ...BASE_HEADERS, Location: '/', 'Set-Cookie': `${COOKIE}=${getToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` });
+      return res.end();
+    }
+    if (!authed(req)) return send(res, 401, url.pathname.startsWith('/api/') ? { error: 'login required' } : LOGIN_PAGE, url.pathname.startsWith('/api/') ? 'application/json' : MIME['.html']);
 
     if (req.method === 'POST') {
       const origin = req.headers.origin;
       if (origin && !ALLOWED_HOSTS.has(origin.replace(/^https?:\/\//, ''))) return send(res, 403, { error: 'bad origin' });
-      if (req.headers['x-office-token'] !== TOKEN) return send(res, 403, { error: 'bad token' });
+      // a custom header can't be sent cross-site without a CORS preflight, which we never allow
+      if (req.headers['x-agentville'] !== '1') return send(res, 403, { error: 'missing header' });
       const body = await readBody(req);
       const isDemo = DEMO || body.demo;
       if (url.pathname === '/api/layout') {
@@ -1070,7 +1172,8 @@ const server = http.createServer(async (req, res) => {
         writeJSON(LAYOUT_FILE, layout); return send(res, 200, { ok: true });
       }
       if (url.pathname === '/api/prefs') {
-        if (typeof body.theme === 'string') prefs.theme = body.theme.slice(0, 40);
+        if (UNSAFE_KEYS.has(body.key)) return send(res, 400, { ok: false });
+        if (typeof body.theme === 'string' && /^[a-z0-9-]{1,30}$/.test(body.theme)) prefs.theme = body.theme;
         if (typeof body.key === 'string' && body.key.length <= 600 && typeof body.name === 'string' && body.name.trim()) prefs.names[body.key] = body.name.trim().slice(0, 24);
         if (typeof body.key === 'string' && body.key.length <= 600 && body.look && typeof body.look === 'object') prefs.looks[body.key] = cleanLook(body.look);
         if (body.key && body.look === null) delete prefs.looks[body.key];
@@ -1090,7 +1193,8 @@ const server = http.createServer(async (req, res) => {
         const state = await getState();
         const agent = state.agents.find((a) => a.id === String(body.id));
         if (!agent || !agent.cwd) return send(res, 404, { ok: false, message: 'Unknown agent.' });
-        await openWith(agent.cwd); return send(res, 200, { ok: true, message: IS_MAC ? 'Opened in Finder' : IS_WIN ? 'Opened in Explorer' : 'Opened in your file manager' });
+        if (IS_MAC) await run('open', ['-R', agent.cwd]); else await openWith(agent.cwd); // -R: reveal, never launch a .app
+        return send(res, 200, { ok: true, message: IS_MAC ? 'Opened in Finder' : IS_WIN ? 'Opened in Explorer' : 'Opened in your file manager' });
       }
       if (url.pathname === '/api/hire') {
         if (!ACTIONS) return send(res, 403, { ok: false, message: 'Started with --no-actions.' });
@@ -1117,7 +1221,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/index.html') {
       // only our own scripts run: the two inline ones carry a fresh nonce, nothing can frame the page
       const nonce = crypto.randomBytes(16).toString('base64');
-      data = Buffer.from(data.toString('utf8').replace('__OFFICE_TOKEN__', TOKEN).replace(/<script(?=[ >])/g, `<script nonce="${nonce}"`));
+      data = Buffer.from(data.toString('utf8').replace(/<script(?=[ >])/g, `<script nonce="${nonce}"`));
       const csp = [`default-src 'self'`, `script-src 'self' 'nonce-${nonce}'`, `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: blob:`,
         `connect-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`].join('; ');
       return send(res, 200, data, MIME['.html'], { 'Content-Security-Policy': csp });
@@ -1125,7 +1229,7 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, data, MIME[path.extname(file)] || 'application/octet-stream');
   } catch (e) {
     console.error(e);
-    send(res, 500, { error: String(e.message || e) });
+    send(res, 500, { error: 'internal error' });
   }
 });
 
@@ -1148,6 +1252,7 @@ Description=Agentville, an office for your AI coding agents
 [Service]
 ExecStart=${serverArgs().map(q).join(' ')}
 Restart=on-failure
+UMask=0077
 StandardOutput=append:${path.join(STATE_DIR, 'server.log')}
 StandardError=append:${path.join(STATE_DIR, 'server.log')}
 
@@ -1178,6 +1283,7 @@ WantedBy=default.target
   <key>Label</key><string>com.agentville.office</string>
   <key>ProgramArguments</key><array>${args.map((a) => `<string>${xml(a)}</string>`).join('')}</array>
   <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(pathEnv)}</string></dict>
+  <key>Umask</key><integer>63</integer>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>StandardOutPath</key><string>${xml(path.join(STATE_DIR, 'server.log'))}</string>
@@ -1211,9 +1317,10 @@ async function uninstallAutostart() {
   try { fs.unlinkSync(PLIST); console.log('  ✓ auto-start removed and the background server stopped'); } catch { console.log('  auto-start was not installed'); }
 }
 
+const loginUrl = () => `http://127.0.0.1:${PORT}/?token=${getToken()}`;
 function openBrowser() {
   if (flag('--no-open') || !process.stdout.isTTY) return;
-  const url = `http://127.0.0.1:${PORT}`;
+  const url = loginUrl();
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open';
   execFile(cmd, [url], () => {});
 }
@@ -1233,21 +1340,23 @@ else if (require.main === module) {
     if (e.code !== 'EADDRINUSE') throw e;
     // Already running? Then just open it.
     try {
-      const r = await fetch(`http://127.0.0.1:${PORT}/api/config`);
+      const r = await fetch(`http://127.0.0.1:${PORT}/api/config`, { headers: { Cookie: `${COOKIE}=${getToken()}` } });
       if (r.ok && 'layout' in (await r.json())) { console.log(`\n  🏢  Agentville is already running → http://127.0.0.1:${PORT}\n`); openBrowser(); process.exit(0); }
     } catch { }
     console.error(`\n  Port ${PORT} is taken by something else. Try: agentville --port 4801\n`); process.exit(1);
   });
   server.listen(PORT, '127.0.0.1', () => {
-    console.log(`\n  🏢  Agentville is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
+    getToken();
+    console.log(`\n  🏢  Agentville is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}`);
+    if (process.stdout.isTTY) console.log(`     first time in this browser? log in with: ${loginUrl()}\n`); else console.log('');
     // so --uninstall-autostart can stop exactly this process
-    try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(path.join(STATE_DIR, `server-${PORT}.pid`), String(process.pid)); } catch { }
+    try { fs.mkdirSync(STATE_DIR, { recursive: true }); fs.writeFileSync(path.join(STATE_DIR, `server-${PORT}.pid`), String(process.pid), { mode: 0o600 }); } catch { }
     if (!ACTIONS) console.log('  read-only mode: attach, hire and layout saving are off\n');
     openBrowser();
   });
 }
 
-module.exports = { gitFacts, cleanLook, cleanLayout, fileUrlToPath, parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { writeJSON, isMine, gitFacts, cleanLook, cleanLayout, fileUrlToPath, parsePs, parseWinProcs, hostApp, tokenize, transcriptCwd, stableKey, hookStateByCwd, hookState, bundledClaude, assignNames, summarizePR, editorWindowFor, hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)

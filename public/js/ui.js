@@ -79,6 +79,7 @@ export function renderInspector(a) {
       ${row('Status', esc(a.why))}
       ${row('Repo', esc(g.repo))}
       ${row('Branch', esc(g.branch), 'mono branch')}
+      ${g.untrustedFilters ? row('Uncommitted', '<span class="muted">not checked: this repo defines its own git filters</span>') : ''}
       ${g.dirty !== undefined ? row('Uncommitted', g.dirty ? `${g.dirty} file${g.dirty > 1 ? 's' : ''}` : 'clean') : ''}
       ${g.ahead ? row('Ahead', `${g.ahead} commit${g.ahead > 1 ? 's' : ''} vs ${esc(g.base)}`) : ''}
       ${g.lastCommit ? row('Last commit', `${esc(g.lastCommit.subject)} <span class="muted">· ${esc(g.lastCommit.when)}</span>`) : ''}

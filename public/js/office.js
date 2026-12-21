@@ -10,7 +10,7 @@ export class Office {
     this.setLayout(layout);
     this.setTheme(themeId);
   }
-  setTheme(id) { this.themeId = THEMES[id] ? id : 'hq'; this.theme = THEMES[this.themeId]; }
+  setTheme(id) { this.themeId = Object.prototype.hasOwnProperty.call(THEMES, id) ? id : 'hq'; this.theme = THEMES[this.themeId]; }
   setLayout(layout) {
     this.layout = layout;
     this.items = layout.items.filter((f) => CATALOG[f.type]);

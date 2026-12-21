@@ -119,8 +119,10 @@ function frame(now) {
 }
 
 export async function api(path, body) {
-  const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Office-Token': window.OFFICE_TOKEN }, body: JSON.stringify(body) };
+  // the login cookie rides along; the custom header blocks cross-site requests
+  const opts = body === undefined ? { credentials: 'same-origin' } : { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Agentville': '1' }, body: JSON.stringify(body) };
   const r = await fetch(path, opts);
+  if (r.status === 401) { location.reload(); return {}; }
   return r.json();
 }
 
