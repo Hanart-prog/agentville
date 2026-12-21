@@ -92,3 +92,14 @@ test('demo crew has every status', () => {
   for (const a of S.demoState().agents) { seen.add(a.status); assert.ok(a.name && a.git.branch); }
   assert.ok(seen.size >= 2);
 });
+
+test('hook verdicts: permission prompt blocks, tool use works, stop is done', () => {
+  const at = Date.now();
+  const v = (last, history = []) => S.hookVerdict({ last, history: [last, ...history] });
+  assert.match(v({ event: 'PermissionRequest', tool: 'Bash', detail: 'rm -rf build', at }).blocked, /permission: Bash — rm -rf build/);
+  assert.ok(v({ event: 'Notification', type: 'permission_prompt', at }, [{ event: 'PreToolUse', tool: 'Write', detail: '/a.txt' }]).blocked);
+  assert.strictEqual(v({ event: 'Notification', type: 'idle_prompt', at }).done, true);
+  assert.strictEqual(v({ event: 'PostToolUse', tool: 'Edit', at }).working, true);
+  assert.strictEqual(v({ event: 'Stop', at }).done, true);
+  assert.match(v({ event: 'PreToolUse', tool: 'AskUserQuestion', at }).blocked, /question/);
+});

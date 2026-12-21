@@ -20,7 +20,9 @@ if (flag('--help') || flag('-h')) {
 
   --demo        show a synthetic crew instead of your real agents
   --no-actions  read-only: disable attach, hire and saving the layout
-  --protocol    print the optional STATUS block agents can write`);
+  --protocol         print the optional STATUS block agents can write
+  --install-hooks    add Claude Code hooks for exact "needs you" detection
+  --uninstall-hooks  remove them again`);
   process.exit(0);
 }
 if (flag('--protocol')) { console.log(PROTOCOL()); process.exit(0); }
@@ -398,6 +400,71 @@ async function statusBlock(cwd) {
   return null;
 }
 
+// ---------------------------------------------------------------- Claude Code hooks
+const SESSIONS_DIR = path.join(STATE_DIR, 'sessions');
+const CLAUDE_SETTINGS = path.join(HOME, '.claude', 'settings.json');
+const HOOK_MARK = 'agentville-hook';
+const HOOK_EVENTS = [['SessionStart'], ['UserPromptSubmit'], ['PreToolUse', '*'], ['PostToolUse', '*'], ['PermissionRequest', '*'], ['Notification'], ['Stop'], ['SessionEnd']];
+
+function hookState(sessionId) {
+  if (!sessionId) return null;
+  try {
+    const rec = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, String(sessionId).replace(/[^\w-]/g, '') + '.json'), 'utf8'));
+    return rec && rec.last ? rec : null;
+  } catch { return null; }
+}
+function hooksInstalled() {
+  const st = readJSON(CLAUDE_SETTINGS, {});
+  return JSON.stringify(st.hooks || {}).includes(HOOK_MARK);
+}
+function stripOurHooks(st) {
+  for (const ev of Object.keys(st.hooks || {})) {
+    st.hooks[ev] = (st.hooks[ev] || []).map((g) => ({ ...g, hooks: (g.hooks || []).filter((h) => !String(h.command || '').includes(HOOK_MARK)) })).filter((g) => g.hooks.length);
+    if (!st.hooks[ev].length) delete st.hooks[ev];
+  }
+  if (st.hooks && !Object.keys(st.hooks).length) delete st.hooks;
+  return st;
+}
+function installHooks() {
+  fs.mkdirSync(path.dirname(CLAUDE_SETTINGS), { recursive: true });
+  const exists = fs.existsSync(CLAUDE_SETTINGS);
+  let st;
+  try { st = exists ? JSON.parse(fs.readFileSync(CLAUDE_SETTINGS, 'utf8')) : {}; } catch { console.error(`  ${CLAUDE_SETTINGS} is not valid JSON; fix it first.`); process.exit(1); }
+  if (exists) { const bak = `${CLAUDE_SETTINGS}.agentville-bak-${Date.now()}`; fs.copyFileSync(CLAUDE_SETTINGS, bak); console.log(`  backup: ${bak}`); }
+  stripOurHooks(st);
+  st.hooks = st.hooks || {};
+  const command = `"${process.execPath}" "${path.join(__dirname, 'bin', 'hook.js')}" # ${HOOK_MARK}`;
+  for (const [ev, matcher] of HOOK_EVENTS) {
+    const group = { hooks: [{ type: 'command', command, timeout: 5 }] };
+    if (matcher) group.matcher = matcher;
+    (st.hooks[ev] = st.hooks[ev] || []).push(group);
+  }
+  writeJSON(CLAUDE_SETTINGS, st);
+  console.log(`  ✓ Claude Code hooks installed in ${CLAUDE_SETTINGS}\n    New and restarted Claude sessions now report exact status to Agentville.`);
+}
+function uninstallHooks() {
+  if (!fs.existsSync(CLAUDE_SETTINGS)) { console.log('  nothing to remove'); return; }
+  const st = stripOurHooks(readJSON(CLAUDE_SETTINGS, {}));
+  writeJSON(CLAUDE_SETTINGS, st);
+  console.log(`  ✓ Agentville hooks removed from ${CLAUDE_SETTINGS}`);
+}
+
+// Turn the latest hook events into an exact status.
+function hookVerdict(rec) {
+  const L = rec.last, H = rec.history || [];
+  const req = H.find((e) => e.event === 'PermissionRequest' || e.event === 'PreToolUse');
+  const what = req ? `${req.tool || ''}${req.detail ? ' — ' + req.detail : ''}`.trim() : '';
+  if (L.event === 'PermissionRequest' || (L.event === 'Notification' && (L.type === 'permission_prompt' || (!L.type && /permission/i.test(L.message || ''))))) {
+    return { blocked: `Waiting for your permission${what ? ': ' + what : ''}`, at: L.at };
+  }
+  if (L.event === 'Notification' && L.type === 'elicitation_dialog') return { blocked: 'Asking you a question — answer in the terminal', at: L.at };
+  if (L.event === 'PreToolUse' && L.tool === 'AskUserQuestion') return { blocked: 'Asking you a question — answer in the terminal', at: L.at };
+  if (L.event === 'PreToolUse' && L.tool === 'ExitPlanMode') return { blocked: 'Waiting for you to approve a plan', at: L.at };
+  if (L.event === 'Stop' || (L.event === 'Notification' && L.type === 'idle_prompt') || L.event === 'SessionStart') return { done: true, at: L.at };
+  if (L.event === 'UserPromptSubmit' || L.event === 'PreToolUse' || L.event === 'PostToolUse') return { working: true, at: L.at };
+  return null;
+}
+
 // ---------------------------------------------------------------- state assembly
 const cpuHistory = new Map(); // pid -> [{t, cpu}]
 let lastState = null, building = null;
@@ -480,13 +547,16 @@ async function buildState() {
       else if (tr.pending.name === 'ExitPlanMode') blocked = 'Waiting for you to approve a plan';
       else if (since > 6 && !toolRunning && !LONG_TOOLS.has(tr.pending.name) && cpuDelta < 0.04) blocked = `Probably waiting for your permission: ${tr.pending.text}`;
     }
+    const hook = a.kind === 'claude' && tr ? hookState(tr.sessionId) : null;
+    const verdict = hook ? hookVerdict(hook) : null;
+    if (verdict) blocked = verdict.blocked || null; // hooks are exact: they replace the guess
     if (sb && sb.blockers) blocked = blocked || sb.blockers;
     if (sb && sb.decision) blocked = blocked || `Decision needed: ${sb.decision}`;
 
     const prOpen = pr && pr.state === 'OPEN';
     const readyInferred = git && !prOpen && git.ahead > 0 && git.dirty === 0 && branch && branch !== git.base;
     if (blocked) { status = 'blocked'; why = blocked; }
-    else if ((tr && tr.turn === 'running' && (busy || (trIdle !== null && trIdle < 120))) || (!tr && busy) || (sb && !sb.done && busy)) { status = 'working'; why = 'Turn in progress'; }
+    else if (verdict ? verdict.working : ((tr && tr.turn === 'running' && (busy || (trIdle !== null && trIdle < 120))) || (!tr && busy) || (sb && !sb.done && busy))) { status = 'working'; why = 'Turn in progress'; }
     else if ((sb && sb.ready_for_pr) || prOpen || readyInferred) {
       status = 'review';
       why = prOpen ? `PR #${pr.number} is open${pr.reviewDecision ? ' · ' + pr.reviewDecision.toLowerCase().replace(/_/g, ' ') : ''}` : sb && sb.ready_for_pr ? 'Reported ready for PR' : `${git.ahead} commit(s) ahead of ${git.base}, clean tree`;
@@ -508,6 +578,7 @@ async function buildState() {
       git: git ? { ...git, branch } : (branch ? { branch } : null),
       pr: pr || null,
       statusFile: sb ? sb.file : null,
+      exact: !!verdict,
       transcript: a.transcriptFile ? path.basename(a.transcriptFile) : null,
     };
   }));
@@ -721,7 +792,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, s);
     }
     if (url.pathname === '/api/config') {
-      return send(res, 200, { layout: readJSON(LAYOUT_FILE, null), theme: prefs.theme || null, npcs: prefs.npcs !== false, demo: DEMO, actions: ACTIONS, platform: process.platform, home: HOME });
+      return send(res, 200, { hooks: hooksInstalled(), layout: readJSON(LAYOUT_FILE, null), theme: prefs.theme || null, npcs: prefs.npcs !== false, demo: DEMO, actions: ACTIONS, platform: process.platform, home: HOME });
     }
 
     // static
@@ -739,6 +810,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+if (require.main === module && flag('--install-hooks')) { installHooks(); process.exit(0); }
+if (require.main === module && flag('--uninstall-hooks')) { uninstallHooks(); process.exit(0); }
 if (require.main === module) {
   server.listen(PORT, '127.0.0.1', () => {
     console.log(`\n  🏢  Agentville is open → http://127.0.0.1:${PORT}${DEMO ? '   (demo crew)' : ''}\n`);
@@ -746,7 +819,7 @@ if (require.main === module) {
   });
 }
 
-module.exports = { parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
+module.exports = { hookVerdict, parseClock, agentKind, describeTool, userText, statusBlock, parseClaudeTranscript, parseCodexTranscript, demoState, clip };
 
 function PROTOCOL() {
   return `## Agent Office status (optional)

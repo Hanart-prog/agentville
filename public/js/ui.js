@@ -55,7 +55,7 @@ export function renderInspector(a) {
       <div class="ins-title">
         <div class="ins-name">${esc(a.name)}</div>
         <div class="ins-sub"><span class="chip kind ${esc(a.kind)}">${esc(a.kindLabel)}</span>${a.model ? `<span class="muted">${esc(a.model)}</span>` : ''}</div>
-        <div class="pill" style="--c:${st.color}">${st.icon} ${st.label}</div>
+        <div class="pill" style="--c:${st.color}">${st.icon} ${st.label}</div>${a.exact ? ' <span class="chip exact" title="Status comes straight from Claude Code hooks">⚡ live</span>' : ''}
       </div>
       <button class="icon-btn close" title="Close (Esc)">✕</button>
     </div>

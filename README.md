@@ -54,6 +54,21 @@ Everything stays on your machine.
 | 🔍 **Ready for review** | Review & security room | Open PR on the branch, or committed work ahead of `main` with a clean tree |
 | ☕ **Chilling** | Lounge, rec room or bar | Finished the turn and waiting for your next message |
 
+### Exact "needs you" alerts with Claude Code hooks
+
+Out of the box, Agentville infers that an agent is waiting on you from its
+transcript, which is usually right within a few seconds. For exact, instant status,
+install the hooks:
+
+```bash
+node server.js --install-hooks     # backs up ~/.claude/settings.json first
+node server.js --uninstall-hooks   # removes only Agentville's entries
+```
+
+Each hook is a tiny script that writes the session's latest event (permission
+prompt, tool use, turn finished) to `~/.agent-office/sessions/`. It prints nothing
+and never blocks Claude. Sessions started after installing show a **⚡ live** badge.
+
 ### Optional: let agents report their own status
 
 Agents can also write an `AGENT_STATUS.md` (or `OUTBOX.md`) in their folder ending

@@ -62,6 +62,7 @@ function renderRoster() {
         <span class="muted small">${a.lastActivity !== null && a.lastActivity !== undefined ? ago(a.lastActivity) : ''}</span>
       </li>`).join('')}
     </ul>
+    ${app.config && app.config.hooks === false && sim.agents.some((a) => a.kind === 'claude') ? `<div class="tip">⚡ For exact “needs you” alerts from Claude Code, run<br><code>node server.js --install-hooks</code></div>` : ''}
     <div class="drawer-foot">
       <label class="toggle"><input type="checkbox" class="demo" ${sim.demo ? 'checked' : ''} ${app.config && app.config.demo ? 'disabled' : ''}> Show demo crew</label>
       <label class="toggle"><input type="checkbox" class="npcs" ${localStorage.getItem('npcs') !== '0' ? 'checked' : ''}> Visitors drop by (press V to summon one)</label>
