@@ -123,3 +123,16 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .toggle { display: flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
 .empty { padding: 18px 16px; font-size: 13.5px; line-height: 1.5; }
 code { font-family: ui-monospace, Menlo, monospace; background: rgba(255,255,255,.08); padding: 1px 5px; border-radius: 5px; }
+
+/* ---------- customize */
+.ins-extra { margin-top: 4px; }
+.custom { display: grid; gap: 12px; margin-top: 8px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,0.04); }
+.field { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+.field .row { display: flex; gap: 6px; }
+.field input { flex: 1; font: inherit; font-size: 14px; color: var(--text); background: rgba(0,0,0,0.25); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.sw { width: 22px; height: 22px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.15); cursor: pointer; padding: 0; }
+.sw.on { border-color: #ffd23f; box-shadow: 0 0 0 2px rgba(255,210,63,.35); }
+.choices { display: flex; flex-wrap: wrap; gap: 5px; }
+.choice { font: inherit; font-size: 12px; padding: 4px 9px; border-radius: 7px; border: 1px solid var(--line); background: rgba(255,255,255,0.05); color: var(--text); cursor: pointer; }
+.choice.on { background: #ffd23f; color: #1b1a12; border-color: transparent; }

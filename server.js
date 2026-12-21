@@ -690,6 +690,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.theme === 'string') prefs.theme = body.theme.slice(0, 40);
         if (body.key && typeof body.name === 'string' && body.name.trim()) prefs.names[body.key] = body.name.trim().slice(0, 24);
         if (body.key && body.look && typeof body.look === 'object') prefs.looks[body.key] = body.look;
+        if (body.key && body.look === null) delete prefs.looks[body.key];
         if (body.npcs !== undefined) prefs.npcs = !!body.npcs;
         savePrefs(); lastState = null; return send(res, 200, { ok: true });
       }
