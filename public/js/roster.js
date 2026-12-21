@@ -90,7 +90,7 @@ export function init() {
   });
   app.hooks.key.push((e) => {
     if (e.key === 'n' || e.key === 'N') nextBlocked();
-    if (e.key === 'r' || e.key === 'R') toggleRoster();
+    if ((e.key === 'r' || e.key === 'R') && !app.editing) toggleRoster();
   });
   renderCounts();
   // first-run nudge when the office is empty

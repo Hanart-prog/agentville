@@ -75,7 +75,7 @@ canvas.addEventListener('wheel', (e) => {
   app.cam.x += bx - ax; app.cam.y += by - ay;
 }, { passive: false });
 window.addEventListener('keydown', (e) => {
-  if (e.target.closest('input, textarea, select')) return;
+  if (e.target.closest && e.target.closest('input, textarea, select')) return;
   if (e.key === 'c' || e.key === 'C') fitCamera();
   for (const fn of app.hooks.key) fn(e);
 });
@@ -109,7 +109,7 @@ export async function api(path, body) {
   return r.json();
 }
 
-const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js'];
+const MODULES = ['./sim.js', './ui.js', './roster.js', './customize.js', './themepicker.js', './editor.js'];
 
 async function boot() {
   try { app.config = await api('/api/config'); } catch { app.config = {}; }
