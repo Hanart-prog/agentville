@@ -134,8 +134,15 @@ been idle for hours are hidden; show them from the roster footer.
 
 ## Where your stuff is saved
 
-`~/.agent-office/` holds `layout.json` (your furniture) and `prefs.json` (theme,
-agent names and looks). Delete either to reset.
+Everything lives in `~/.agent-office/`, readable only by you:
+
+| File | What it is | To reset |
+|---|---|---|
+| `layout.json` | your furniture | delete it |
+| `prefs.json` | theme, agent names and looks | delete it |
+| `token` | the secret your browser logs in with | delete it and restart Agentville; every browser must log in again |
+| `sessions/` | the latest event from each Claude session, written by the hooks | safe to delete any time |
+| `server.log` | the background server's output, when autostart is on | safe to delete |
 
 ## Options
 
