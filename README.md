@@ -47,8 +47,9 @@ agentville --install-autostart      # runs in the background, starts at login (m
 agentville                          # opens the office (or starts it)
 agentville --uninstall-autostart    # undo
 ```
- Node 18+ is all you need: no install, no build
-step, no dependencies, no telemetry. The server only listens on `127.0.0.1`.
+
+All you need is Node 18+. No build step, no dependencies, no telemetry. The server
+only listens on `127.0.0.1`.
 
 ## How it finds your agents
 
