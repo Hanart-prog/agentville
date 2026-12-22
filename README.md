@@ -15,7 +15,7 @@ straight into their terminal.
 | Tokyo Night, with a visitor dropping by | Rearranging the office in the Swiss Alps |
 |---|---|
 | ![Tokyo Night theme](docs/tokyo.png) | ![Edit mode](docs/edit.png) |
-| **Silicon Valley, with the Googleplex, Meta and Apple Park next door** | **The same office in orbit-able 3D (press `3`)** |
+| **Silicon Valley, with big-tech campuses next door** | **The same office in orbit-able 3D (press `3`)** |
 | ![Silicon Valley theme](docs/valley.png) | ![3D mode](docs/3d.png) |
 
 ![A PR just merged at sunset: confetti, and the team heads to the bar](docs/party.png)
