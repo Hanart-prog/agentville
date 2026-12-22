@@ -139,12 +139,25 @@ agent names and looks). Delete either to reset.
 
 ## Options
 
+Run `agentville --help` (or `npx agentville-office --help`, or `node server.js --help`
+in a clone) to see these:
+
 ```text
-node server.js [--port 4800] [--demo] [--no-actions]
-  --demo        synthetic crew instead of your real agents
-  --no-actions  read-only: no attach, hire or saving
-  --protocol    print the optional STATUS block instructions
+agentville [options]
+
+  --port <n>             port to listen on (default 4800)
+  --demo                 a synthetic crew instead of your real agents
+  --no-actions           read-only: no attach, hire or saving
+  --no-open              don't open the browser
+  --protocol             print the optional STATUS block agents can write
+  --install-autostart    run in the background and start at login
+  --uninstall-autostart  undo --install-autostart
+  --install-hooks        add Claude Code hooks for exact "needs you" alerts
+  --uninstall-hooks      remove only Agentville's hooks
 ```
+
+The `--install-…` options need the installed `agentville` command (`npm install -g
+agentville-office`), since they point at files that must stay put; `npx` refuses them.
 
 ## Notes
 

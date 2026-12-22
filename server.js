@@ -16,16 +16,17 @@ const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(n);
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 if (flag('--help') || flag('-h')) {
-  console.log(`agentville [--port 4800] [--demo] [--no-actions]
+  console.log(`agentville [options]
 
-  --demo        show a synthetic crew instead of your real agents
-  --no-actions  read-only: disable attach, hire and saving the layout
-  --protocol         print the optional STATUS block agents can write
-  --no-open          don't open the browser
-  --install-autostart  run in the background and start at login (macOS)
-  --uninstall-autostart
-  --install-hooks    add Claude Code hooks for exact "needs you" detection
-  --uninstall-hooks  remove them again`);
+  --port <n>             port to listen on (default 4800)
+  --demo                 a synthetic crew instead of your real agents
+  --no-actions           read-only: no attach, hire or saving
+  --no-open              don't open the browser
+  --protocol             print the optional STATUS block agents can write
+  --install-autostart    run in the background and start at login
+  --uninstall-autostart  undo --install-autostart
+  --install-hooks        add Claude Code hooks for exact "needs you" alerts
+  --uninstall-hooks      remove only Agentville's hooks`);
   process.exit(0);
 }
 if (flag('--protocol')) { console.log(PROTOCOL()); process.exit(0); }
