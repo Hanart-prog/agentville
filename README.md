@@ -56,15 +56,19 @@ only listens on `127.0.0.1`.
 Agentville does not need you to change how you run your agents. Every couple of
 seconds it:
 
-1. Lists processes (`ps`) and picks out `claude`, `codex`, `gemini`, `aider`,
+1. Lists your processes and picks out `claude`, `codex`, `gemini`, `aider`,
    `opencode`, `goose`, `amp`, `cursor-agent` and friends. That covers agents in
    Terminal, iTerm2, tmux, VS Code, Cursor and others.
-2. Finds each agent's working folder (`lsof`) and reads its git state: branch,
+2. Finds each agent's working folder and reads its git state: branch,
    uncommitted files, commits ahead of the default branch, last commit.
 3. Reads the agent's own transcript to learn what it is working on:
    - Claude Code: `~/.claude/projects/<folder>/<session>.jsonl`
    - Codex: `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`
 4. If `gh` is installed and logged in, checks for an open pull request on the branch.
+
+How it sees processes and folders depends on the system: `ps` and `lsof` on macOS,
+`ps` and `/proc` on Linux, and on Windows the process list plus each Claude session's
+transcript (Windows doesn't let one program see another's folder).
 
 Everything stays on your machine.
 
