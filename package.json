@@ -1,6 +1,6 @@
 {
   "name": "agentville-office",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A living office floor for your AI coding agents (Claude Code, Codex, Gemini, Aider)",
   "keywords": [
     "claude-code",
